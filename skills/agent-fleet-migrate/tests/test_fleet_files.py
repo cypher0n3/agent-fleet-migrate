@@ -14,9 +14,14 @@ NOON = "2026-05-01T08:00:00-04:00"
 STOPPED = {"daemon.since": NOON, "heartbeat.at": NOON, "heartbeat.next_tick_due": NOON}
 OLD_FOLDER = "config/fleet-monitor/harbor"
 NEW_FOLDER = "config/agent-fleet/fleets/harbor"
+POLICY = f"{NEW_FOLDER}/policy.yaml"
 
 
 class MonitorStateTest(MigrateCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.put(POLICY, "budget: {pools: [{name: p}]}\n")
+
     def test_seats(self) -> None:
         data, result = self.convert(STATE, """heartbeat: '2026-05-01T12:00:00Z'
 next_tick_due: '2026-05-01T12:01:00Z'
@@ -121,7 +126,7 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         data = yaml_lite.loads(found.after.decode("utf-8"))["readings"]
         pool = data["p"]
         self.assertEqual(pool["latest"], {"read_at": "2026-06-01T06:00:00-04:00", "result": "unreadable",
-                                          "dry_run": True, "error": "command exited 3"})
+                                          "dry_run": True, "error": "command_failed"})
         self.assertEqual({key: pool[key] and pool[key]["read_at"][5:13] for key in pool if key != "recent"}, {
             "latest": "06-01T06", "latest_ok": "06-01T05", "latest_live": "06-01T04", "latest_settled": "06-01T05",
             "last_no_drift": "06-01T05", "day_start": "06-01T04"})
@@ -152,7 +157,9 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         self.assertEqual((recent["latest"]["drift"], recent["last_no_drift"]["used"]), ("moved", 3))
 
     def test_notional_work(self) -> None:
-        self.put("agents/_data/todos.yaml", """todos:
+        self.put(POLICY, f"captains: [{{name: alice, work_area: '{self.root}'}}]\n"
+                         "work: {todos: agents/_data/todos.yaml}\nbudget: {pools: [{name: p}, {name: q}]}\n")
+        tasks = self.put("agents/_data/todos.yaml", """todos:
   - {id: a, status: in_progress, tags: [notional], claimed_by: s1}
   - id: b
     status: pending
@@ -180,6 +187,41 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         self.assertEqual(pool["seats"]["s1"], {"kind": "claude", "model": "big", "effort": "high", **start})
         self.assertEqual(list(pool["seats"]), ["s1", "s2"])
         self.assertEqual(pool["burn"], {"big": {"high": list(range(2, 12))}})
+        self.assertEqual(self.scan(path, fill=fill)[0].after, after)  # the policy and its task file are not named
+        tasks.unlink()
+        given = {**STOPPED, "in_progress": "false"}
+        fill = self.fill({}, {str(path): {"*": given, "notional seat s1": {"in_progress": "true"}}})
+        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "in_progress")], ["true", "false"])
+        data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
+        self.assertEqual(list(data["notional"]["p"]["seats"]), ["s1"])
+
+    def test_without_a_policy_the_window_length_is_a_gap(self) -> None:
+        self.put(POLICY, "- not a policy\n")
+        self.log("2026-05-01T12 METER p 2026-05-01T12:00:00Z ok used=1 "
+                 "start=2026-04-29T12:00:00Z resets=2026-05-02T12:00:00Z")
+        path = self.put(STATE, "captains: {}\n")
+        self.assertIn(("pool p", "window_hours"), self.gaps(STATE, "captains: {}\n"))
+        for given, drift in (("24", "mismatch"), ("none", "none")):
+            with self.subTest(given=given):
+                fill = self.fill({}, {str(path): {"*": {**STOPPED, "window_hours": given}}})
+                data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
+                self.assertEqual(data["readings"]["p"]["latest"]["drift"], drift)
+        self.put(POLICY, "budget: [\n")
+        self.assertIn(("pool p", "window_hours"), self.gaps(STATE, "captains: {}\n"))
+
+    def test_two_seats_with_one_name_are_a_problem(self) -> None:
+        text = """seat_anchor:
+  bob: {pane_id: 'w1:p1', kind: claude}
+  'pane:w1:p2': {pane_id: 'w1:p2', kind: claude}
+  'pane:w1:p3': {pane_id: 'w1:p3', kind: claude}
+"""
+        path = self.put(STATE, text)
+        for first, second, taken in (("carol", "carol", "carol@harbor: w1:p2, w1:p3"),
+                                     ("bob", "carol", "bob@harbor: bob, w1:p2")):
+            with self.subTest(taken=taken):
+                fill = self.fill({}, {str(path): {"*": STOPPED, "seat pane:w1:p2": {"name": first},
+                                                  "seat pane:w1:p3": {"name": second}}})
+                self.assertEqual(self.problems(STATE, text, fill=fill), [("seat-name-taken", taken)])
 
     def test_notes_and_send_exceptions(self) -> None:
         self.put("agents/_data/decisions.yaml", """meta: {}
@@ -219,6 +261,10 @@ open:
 
 
 class BudgetWatchTest(MigrateCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.put(POLICY, "budget: {pools: [{name: p}]}\n")
+
     def test_newest_finished_window(self) -> None:
         for fleet, hour, used in (("harbor", 11, 70), ("reef", 12, 79)):
             self.put(f"fleet-monitor/{fleet}/event_log.yaml",
@@ -275,7 +321,7 @@ class BudgetWatchTest(MigrateCase):
                          ("partly_delivered", ["logged"], [{"recipient": "bob@harbor"}]))
         self.assertEqual((first["window"], second["state"], second["window"]), (steady, "delivered", steady))
         self.assertEqual((third["state"], third["window"]),
-                         ("pending", {**steady, "read_at": "2026-05-01T08:40:00-04:00"}))
+                         ("pending", steady))
         self.assertEqual(fourth["window"], {**steady, "resets": "2026-05-08T10:00:00-04:00", "drift": "moved",
                                             "read_at": "2026-05-01T09:00:00-04:00"})
         self.assertFalse({"complete", "logged", "inbox", "outcomes"} & first.keys())
@@ -309,7 +355,8 @@ class BudgetWatchTest(MigrateCase):
       a: {{kind: METER-DOWN, window: '2026-05-01T12:00:00Z', {alert}}}
 """
         read = "2026-05-01T08:30:00-04:00"
-        sides = {("pool q alert a", f"window.{key}"): [] for key in ("start", "resets", "drift", "early_reset")}
+        sides = {("pool q alert a", f"window.{key}"): []
+                 for key in ("start", "resets", "read_at", "drift", "early_reset")}
         name = "quartermaster/budget-watch.yaml"
         self.assertEqual(self.gaps(name, text), {
             ("pool p", "window.drift"): [], ("pool p", "window.early_reset"): [],
@@ -322,7 +369,7 @@ class BudgetWatchTest(MigrateCase):
         self.assertEqual((book["a"]["window"]["drift"], book["a"]["window"]["early_reset"]), ("none", False))
         self.assertEqual((book["b"]["window"]["drift"], book["b"]["window"]["early_reset"]), ("mismatch", False))
         self.assertEqual(data["pools"]["q"]["book"]["a"]["window"], {
-            "start": NOON, "resets": NOON, "read_at": NOON, "drift": "moved", "early_reset": True})
+            "start": NOON, "resets": NOON, "read_at": read, "drift": "moved", "early_reset": True})
 
 
 class HostFilesTest(MigrateCase):

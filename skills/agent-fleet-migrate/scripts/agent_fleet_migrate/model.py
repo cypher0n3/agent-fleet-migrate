@@ -53,6 +53,7 @@ class Settings:
     agent_types: frozenset[str] = frozenset()
     fill: Fill = field(default_factory=Fill)
     evidence: Evidence = field(default_factory=Evidence)
+    config_home: Path | None = None  # holds the policies of the fleets whose policy is not among the scanned files
 
 
 @dataclass(frozen=True)

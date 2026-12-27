@@ -35,7 +35,7 @@ class Evidence:
     statements: list[Statement] = field(default_factory=list)
     agents: dict[str, dict[str, object]] = field(default_factory=dict)
     watched: list[dict[str, str]] = field(default_factory=list)  # the hang watch's names, as candidates
-    window_hours: dict[str, float] = field(default_factory=dict)  # of each budget pool
+    policies: dict[str, dict] = field(default_factory=dict)  # by fleet, which names the policy's folder
     note_levels: dict[str, str] = field(default_factory=dict)  # of each agent note, by its card's key
     notional_seats: set[str] = field(default_factory=set)  # with notional work in progress
     wake_lifetime: int = 3600  # seconds; the old default, unless a policy sets another
@@ -51,16 +51,16 @@ class Evidence:
         elif kind == "event-log" and isinstance(data, list):
             self._events(path, data)
         else:
-            readers = {"policy": self._policy, "config": self._agents, "hang-watch": self._watch,
+            if kind == "policy":
+                self._policy(path.parent.name, data)
+            readers = {"config": self._agents, "hang-watch": self._watch,
                        "decision-log": self._notes, "todo": self._tasks}
             if kind in readers:
                 readers[kind](data)
 
-    def _policy(self, data: dict) -> None:
+    def _policy(self, fleet: str, data: dict) -> None:
+        self.policies[fleet] = data
         self.wake_lifetime = (data.get("prompting") or {}).get("wake_file_ttl_seconds", self.wake_lifetime)
-        for pool in (data.get("budget") or {}).get("pools") or []:
-            if pool.get("window_hours"):
-                self.window_hours[pool["name"]] = pool["window_hours"]
 
     def _watch(self, data: dict) -> None:
         self.watched += [{"value": seat, "source": "hang watch"} for seats in data.values() for seat in seats or []
@@ -73,11 +73,7 @@ class Evidence:
                 self.note_levels[card["key"]] = level[1]
 
     def _tasks(self, data: dict) -> None:
-        for task in data.get("todos") or data.get("subtasks") or []:
-            if task.get("status") == "in_progress" and "notional" in (task.get("tags") or []):
-                holder = task.get("claimed_by") or task.get("assignee")
-                self.notional_seats.add(str(holder.get("name") if isinstance(holder, dict) else holder))
-            self._tasks(task)
+        self.notional_seats |= notional_seats(data)
 
     def _work_log(self, path: Path, data: dict) -> None:
         for entry in data["entries"]:
@@ -109,6 +105,17 @@ class Evidence:
     def known(self, address: str) -> dict[str, object]:
         """Return what the agents map says about an agent."""
         return self.agents.get(address) or self.agents.get(address.partition("@")[0]) or {}
+
+
+def notional_seats(data: dict) -> set[str]:
+    """Return the seats of a task file, old or converted, that have notional work in progress."""
+    found: set[str] = set()
+    for task in data.get("todos") or data.get("subtasks") or []:
+        if task.get("status") == "in_progress" and "notional" in (task.get("tags") or []):
+            holder = task.get("claimed_by") or task.get("assignee")
+            found.add(str(holder.get("name") if isinstance(holder, dict) else holder).partition("@")[0])
+        found |= notional_seats(task)
+    return found
 
 
 def _distance(text: str, moment: datetime | None) -> timedelta:

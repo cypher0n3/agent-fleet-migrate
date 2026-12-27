@@ -6,53 +6,53 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import evidence, names, note_state, old_log, times, yaml_lite
+from .. import agent_events, budget_events, evidence, names, old_log, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "event-log"
 _FILE = re.compile(r"event_log\.yaml(?:\.bak-.+-rotate)?")
 _PAIR = re.compile(r"(?P<key>[a-z][a-z0-9_-]*)=(?P<value>\S+)")
-_DEGRADED = re.compile(r"(?P<word>DEGRADED|RECOVERED) (?P<component>[^:;]+): (?P<condition>[^;]+)(?:; (?P<detail>.+))?")
-_BUDGET = re.compile(r"(?:GRANT-ADD (?P<grant>\S+) (?P<grant_pool>\S+) (?P<amount>\S+) (?P<until>\S+)"
-                     r"|BUDGET-ADD (?P<added>\S+) (?P<type>\S+) (?P<pool>\S+) (?P<value>\S+)"
-                     r"|(?:GRANT-REMOVE|BUDGET-END) (?P<ended>\S+)) by (?P<name>\S+)")
 _ACTOR = re.compile(r"(?P<text>.*) by (?P<actor>\S+)")
 
 
 @dataclass(frozen=True)
 class Form:
-    """An old event's leading words after its name, which one is the subject, and new names of its key=value words."""
+    """An old event's leading words by their new field names, which one is the subject, and new names of its pairs.
+
+    The subject is in the data too, unless it is apart. The rest of the line is a field when the form names one.
+    """
 
     words: tuple[str, ...]
     subject: str
     keys: tuple[tuple[str, str], ...] = ()
+    apart: bool = False
+    rest: str = ""
 
 
 FORMS = {
-    "ACK": Form(("agent",), "agent", (("wake", "wake_id"),)),
-    "OUTCOME": Form(("agent",), "agent", (("duty", "wake_id"), ("kind", "outcome"))),
-    "MISS": Form(("count", "agent", "reason"), "agent"),
-    "CHECKED": Form(("agent", "reason"), "agent"),
-    "REVIEW-WAKE": Form(("agent", "reason", "wake_file"), "agent"),
-    "REVIEW-RETRY": Form(("agent", "wake_id"), "agent"),
-    "METER": Form(("pool", "read_at", "status"), "pool"),
+    "ACK": Form(("agent",), "agent", (("wake", "wake_id"),), apart=True),
+    "OUTCOME": Form(("recipient",), "recipient", (("duty", "duty"), ("wake", "duty"), ("kind", "kind"))),
+    "REVIEW-RETRY": Form(("captain", "wake_id"), "captain"),
     "GRANT-START": Form(("pool", "grant", "read_at"), "pool"),
     "NOTIONAL-START": Form(("pool", "seat", "kind", "model", "effort", "read_at"), "pool"),
-    "BURN": Form(("pool", "model", "effort", "rate"), "pool"),
-    "BUDGET-OVERRIDE": Form(("fleet", "agent", "pool"), "agent"),
-    "OVER-ALLOCATION": Form(("fleet", "agent"), "agent"),
+    "BURN": Form(("pool", "model", "effort", "points_per_hour"), "pool"),
+    "BUDGET-OVERRIDE": Form(("fleet", "agent", "pool"), "agent", rest="reason"),
+    "OVER-ALLOCATION": Form(("fleet", "agent", "backend"), "agent"),
     "WINDOW-END": Form(("pool",), "pool"),
     "DAY-END": Form(("pool",), "pool"),
     "DELIVERY": Form(("pool", "alert", "recipient", "outcome"), "pool"),
-    "NOTIFY": Form(("key", "outcome"), "key"),
-    "BACKEND-ADD": Form(("backend",), "backend"),
-    "BACKEND-SET": Form(("backend", "key"), "backend"),
-    "BACKEND-UNSET": Form(("backend", "key"), "backend"),
-    "BACKEND-REMOVE": Form(("backend",), "backend"),
-    "BACKEND-LIMIT-MOVE": Form(("backend", "holders"), "backend"),
-    "BACKEND-LIMIT-SET": Form(("backend", "holder"), "backend"),
-    "BACKEND-LIMIT-REMOVE": Form(("backend", "holder"), "backend"),
+    "BACKEND-ADD": Form(("backend",), "backend", apart=True),
+    "BACKEND-SET": Form(("backend", "key"), "backend", apart=True),
+    "BACKEND-UNSET": Form(("backend", "key"), "backend", apart=True),
+    "BACKEND-REMOVE": Form(("backend",), "backend", apart=True),
+    "BACKEND-LIMIT-MOVE": Form(("backend", "holders"), "backend", apart=True),
+    "BACKEND-LIMIT-SET": Form(("backend", "holder"), "backend", apart=True),
+    "BACKEND-LIMIT-REMOVE": Form(("backend", "holder"), "backend", apart=True),
 }
+_AGENTS = frozenset({"agent", "captain", "recipient"})
+_NAMES = frozenset({"pool", "seat", "model", "backend", "fleet", "holder"})  # text even when it looks like a number
+_NUMBERS = frozenset({"points_per_hour"})
+_FAILED = re.compile(r"error_(\d+)")
 
 
 def claims(path: Path) -> bool:
@@ -80,52 +80,10 @@ def _event(line: str, job: Job, number: int, before: object) -> dict[str, object
             *evidence.given(before, "line before it"), {"value": line, "source": "text of the line"}])
         return {"at": at, "event": "note", "detail": line}
     text = old_log.uncarried(text)
-    known = _agent_event(text, job) or _degraded(text) or _budget(text, job) or _exception(text) or _formed(text, job)
+    known = budget_events.read(text, job) or agent_events.read(text, job) or _formed(text, job)
     event = {"at": times.convert(head, job, "event"), **(known or {"event": "note", "detail": text})}
     job.notes.change("event-record", str(event["event"]))
     return event
-
-
-def _agent_event(text: str, job: Job) -> dict[str, object] | None:
-    """Read a launch, relaunch, or stop line."""
-    match = names.LAUNCH.fullmatch(text)
-    agent = names.lookup(match["agent"], job) if match else None
-    if match is None or agent is None:
-        return None
-    data = {key: match[key] for key in ("pane", "session", "outcome") if match[key]}
-    return {"event": f"agent_{match['action']}", "subject": agent, "data": data}
-
-
-def _degraded(text: str) -> dict[str, object] | None:
-    """Read the start or end of a degraded state."""
-    match = _DEGRADED.fullmatch(text)
-    if match is None:
-        return None
-    detail = {"detail": match["detail"]} if match["detail"] else {}
-    return {"event": match["word"].lower(), "subject": match["component"], "data": {"condition": match["condition"]},
-            **detail}
-
-
-def _budget(text: str, job: Job) -> dict[str, object] | None:
-    """Read a line that added or ended a budget record; a grant is one, and its line had its own words."""
-    match = _BUDGET.fullmatch(text)
-    if match is None:
-        return None
-    name = names.address(match["name"], job, "event")
-    if match["ended"]:
-        ended = {"id": names.budget_id(match["ended"], job), "name": name}
-        return {"event": "budget_end", "actor": name, "data": ended}
-    pool, value = match["pool"] or match["grant_pool"], match["value"] or match["amount"]
-    until = {"detail": f"until {times.convert(match['until'], job, 'event')}"} if match["until"] else {}
-    return {"event": "budget_add", "subject": pool, "actor": name, "data": {
-        "id": names.budget_id(match["added"] or match["grant"], job), "type": names.snake(match["type"] or "grant"),
-        "pool": pool, "value": None if value == "none" else old_log.number(value), "name": name}, **until}
-
-
-def _exception(text: str) -> dict[str, object] | None:
-    """Read an encoded send-exception line."""
-    fields = note_state.send_exception(text)
-    return {"event": "send_exception", "data": fields} if fields else None
 
 
 def _formed(text: str, job: Job) -> dict[str, object] | None:
@@ -139,30 +97,37 @@ def _formed(text: str, job: Job) -> dict[str, object] | None:
     if None in data.values():
         return None
     actor = {"actor": names.address(by["actor"], job, "event")} if by else {}
-    subject = data.pop(form.subject)
+    subject = data.pop(form.subject) if form.apart else data[form.subject]
     detail = _rest(data, words[len(form.words):], dict(form.keys), job)
+    if form.rest and "detail" in detail:
+        data[form.rest] = detail.pop("detail")
+    failed = _FAILED.fullmatch(str(data.get("outcome")))
+    if failed:
+        data.update({"outcome": "error", "exit_code": int(failed[1])})
     return {"event": names.snake(name), "subject": subject, **actor, **({"data": data} if data else {}), **detail}
 
 
 def _value(key: str, word: str, job: Job) -> object:
     """Return a word as its field's typed value, or None when it cannot be one."""
-    if key == "agent":
+    if key in _AGENTS:
         return names.lookup(word, job)
-    if key == "count" and not word.isdecimal():
-        return None
-    if key == "wake_id":
+    if key in _NAMES:
+        return word
+    if key in ("wake_id", "duty"):
         return times.convert_id(word, job)
     if key == "grant":
         return names.budget_id(word, job)
-    if key in ("reason", "status", "outcome"):
-        return word.removesuffix(":")
+    if key == "kind":
+        return "none_needed" if word == "none-needed" else word
+    if key in ("alert", "outcome"):
+        return names.snake(word.removesuffix(":"))
     moment = times.parse(word)
     if moment:
         return times.written(moment, job)
     try:
         number = float(word)
     except ValueError:
-        return word
+        return None if key in _NUMBERS else word
     return int(number) if number.is_integer() else number
 
 

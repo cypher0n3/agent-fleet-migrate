@@ -118,7 +118,7 @@ def _convert(args: argparse.Namespace, io: Io) -> int:
     if not types and args.command != "check":
         raise MigrateError("no agent definitions found; name their folder with --agent-sources")
     settings = Settings(args.timezone, io.now, args.fleet, dict(args.name), types,
-                        Fill.load(args.fill) if args.fill else Fill())
+                        Fill.load(args.fill) if args.fill else Fill(), config_home=_config_home(io))
     results = files.scan(args.paths, settings)
     if args.command == "apply":
         if not args.jobs_unloaded:
@@ -131,6 +131,11 @@ def _convert(args: argparse.Namespace, io: Io) -> int:
     if states["problem"] or (args.command == "check" and states["old"] + states["gaps"]):
         return FOUND
     return GAPS if states["gaps"] else OK
+
+
+def _config_home(io: Io) -> Path:
+    home = io.env.get("XDG_CONFIG_HOME")
+    return Path(home) if home else io.home / ".config"
 
 
 def _state_folder(io: Io) -> Path:

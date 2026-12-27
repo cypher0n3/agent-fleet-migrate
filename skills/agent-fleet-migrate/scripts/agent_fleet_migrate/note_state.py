@@ -10,7 +10,7 @@ from . import times
 from .model import Job
 from .old_log import Line
 
-_NOTIFY = re.compile(r"NOTIFY (?P<key>\S+) (?P<outcome>sent|failed|skipped)(?:: (?P<detail>.*))?")
+NOTIFY = re.compile(r"NOTIFY (?P<key>\S+) (?P<outcome>sent|failed|skipped)(?:: (?P<detail>.*))?")
 _HELD = {"quiet hours": "quiet_hours", "rate limit": "rate_limit"}
 _QUOTED = r'"(?:[^"\\]|\\.)*"'
 _SEND_EXCEPTION = re.compile(rf"fleet-send-exception: (?P<id>{_QUOTED}); target: (?P<target>{_QUOTED}); "
@@ -23,7 +23,7 @@ def _outcomes(lines: list[Line]) -> dict[str, tuple[datetime, re.Match[str]]]:
     """Return each notification's newest outcome and its time, oldest first."""
     found: dict[str, tuple[datetime, re.Match[str]]] = {}
     for line in lines:
-        match = _NOTIFY.fullmatch(line.text)
+        match = NOTIFY.fullmatch(line.text)
         if match:
             found.pop(match["key"], None)
             found[match["key"]] = (line.at, match)

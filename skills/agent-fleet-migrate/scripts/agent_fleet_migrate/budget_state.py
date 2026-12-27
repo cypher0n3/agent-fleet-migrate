@@ -8,12 +8,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import names, times, yaml_lite
+from . import names, places, times, yaml_lite
 from .model import Job
 from .old_log import Line, number
 
-_METER = re.compile(r"METER (?P<pool>\S+) (?P<read_at>\S+) "
-                    r"(?:unreadable: (?P<error>.*?)|ok (?P<fields>\S+=\S+(?: \S+=\S+)*))(?P<dry> dry-run)?")
+METER = re.compile(r"METER (?P<pool>\S+) (?P<read_at>\d{4}-\S+) (?:unreadable: (?P<error>.*?)"
+                   r"|ok (?=.*\bused=)(?=.*\bstart=)(?=.*\bresets=)(?P<fields>\S+=\S+(?: \S+=\S+)*))(?P<dry> dry-run)?")
 _START = re.compile(r"NOTIONAL-START (?P<pool>\S+) (?P<seat>\S+) (?P<kind>\S+) (?P<model>\S+) (?P<effort>\S+) "
                     r"(?P<at>\S+) used=(?P<used>[\d.]+)")
 _BURN = re.compile(r"BURN (?P<pool>\S+) (?P<model>\S+) (?P<effort>\S+) (?P<rate>[\d.]+)")
@@ -23,7 +23,15 @@ _REVOKED = re.compile(r"(?:GRANT-REMOVE|BUDGET-END) (?P<id>\S+)(?: .*)?")
 _WINDOW_END = re.compile(r"WINDOW-END (?P<pool>\S+) used=(?P<used>[\d.-]+) target=(?P<target>[\d.]+) "
                          r"short=(?P<short>[\d.]+)")
 _BURNS_KEPT = 10
+_FAILED = re.compile(r"command (?:exited|could not start)\b.*")
 _DAY = timedelta(days=1)
+
+
+def error_code(text: str) -> str:
+    """Return the code of an old reading's error text: its command failed or timed out, or its output was invalid."""
+    if text.startswith("command timed out"):
+        return "command_timeout"
+    return "command_failed" if _FAILED.fullmatch(text) else "invalid_output"
 
 
 @dataclass
@@ -40,6 +48,15 @@ class Reading:
     early_reset: bool = False
     window: tuple[datetime, datetime] = (datetime.min, datetime.min)  # the start and reset in force
 
+    @classmethod
+    def read(cls, match: re.Match[str]) -> Reading:
+        """Return the reading that a meter line holds."""
+        fields = dict(word.split("=", 1) for word in (match["fields"] or "").split())
+        reading = cls(times.parse(match["read_at"]), match["error"], bool(match["dry"]), fields)
+        if not reading.error:
+            reading.start, reading.resets = (times.parse(fields[key]) for key in ("start", "resets"))
+        return reading
+
     @property
     def pending(self) -> bool:
         """Return whether the window still waits for its first use."""
@@ -50,17 +67,20 @@ class Reading:
         head = {"read_at": times.written(self.at, job), "result": "unreadable" if self.error else "ok",
                 "dry_run": self.dry_run}
         if self.error:
-            return {**head, "error": self.error}
-        free: dict[str, object] = {}
+            return {**head, "error": error_code(self.error)}
+        return {**head, **self.values(job), "drift": self.drift, "early_reset": self.early_reset}
+
+    def values(self, job: Job) -> dict[str, object]:
+        """Return what the meter printed."""
+        found = {"type": self.fields.get("kind", "used_percent"), "used": number(self.fields["used"]),
+                 "start": times.written(self.start, job), "resets": times.written(self.resets, job)}
         if "free_resets" in self.fields:
-            free["free_resets"] = int(self.fields["free_resets"])
+            found["free_resets"] = int(self.fields["free_resets"])
         if "applicable" in self.fields:
-            free["applicable"] = self.fields["applicable"] == "true"
+            found["applicable"] = self.fields["applicable"] == "true"
         if "free_expires" in self.fields:
-            free["free_expires"] = times.convert(self.fields["free_expires"], job, "free_expires")
-        return {**head, "type": self.fields.get("kind", "used_percent"), "used": number(self.fields["used"]),
-                "start": times.written(self.start, job),
-                "resets": times.written(self.resets, job), "drift": self.drift, "early_reset": self.early_reset, **free}
+            found["free_expires"] = times.convert(self.fields["free_expires"], job, "free_expires")
+        return found
 
 
 @dataclass
@@ -105,21 +125,22 @@ class Pools:
     readings: dict[str, list[Reading]] = field(default_factory=dict)
 
     @classmethod
-    def read(cls, lines: list[Line], job: Job) -> Pools:
-        """Return the readings that a log's meter lines hold."""
-        found = cls(hours=job.settings.evidence.window_hours)
+    def read(cls, lines: list[Line], folders: list[Path], job: Job) -> Pools:
+        """Return the readings that the meter lines of fleets' state folders hold."""
+        found = cls()
+        lengths = places.WindowHours([folder.name for folder in folders], job)
         windows: dict[str, _Windows] = {}
-        for match in _matches(_METER, lines):
-            pool, at = match["pool"], times.parse(match["read_at"])
-            fields = dict(word.split("=", 1) for word in (match["fields"] or "").split())
-            reading = Reading(at, match["error"], bool(match["dry"]), fields)
+        for match in _matches(METER, lines):
+            pool, reading = match["pool"], Reading.read(match)
             if not reading.error:
-                reading.start, reading.resets = (times.parse(fields[key]) for key in ("start", "resets"))
-                windows.setdefault(pool, _Windows(found.hours.get(pool))).place(reading)
+                if pool not in windows:
+                    found.hours[pool] = lengths.of(pool)
+                    windows[pool] = _Windows(found.hours[pool])
+                windows[pool].place(reading)
             found.readings.setdefault(pool, []).append(reading)
         return found
 
-    hours: dict[str, float] = field(default_factory=dict)
+    hours: dict[str, float | None] = field(default_factory=dict)
 
     def until(self, pool: str, moment: datetime) -> list[Reading]:
         """Return a pool's readable readings up to a moment."""
@@ -175,15 +196,17 @@ def _pool(readings: list[Reading], job: Job) -> dict[str, object]:
         "recent": [reading.record(job) for reading in changed if now - reading.at < _DAY]}
 
 
-def notional(lines: list[Line], pools: Pools, job: Job) -> dict[str, dict]:
+def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[str, dict]:
     """Return each pool's running notional seats, its burn check, and the burn measured for each model and effort."""
     found: dict[str, dict] = {}
 
     def pool(name: str) -> dict:
         return found.setdefault(name, {"seats": {}, "burn_check": None, "burn": {}})
 
-    for match in _matches(_START, lines):
-        if match["seat"] in job.settings.evidence.notional_seats:
+    starts = list(_matches(_START, lines))
+    seats = places.Seats(folder.name, job) if starts else None
+    for match in starts:
+        if seats.running(match["seat"]):
             pool(match["pool"])["seats"][match["seat"]] = match
     for match in _matches(_BURN, lines):
         rates = pool(match["pool"])["burn"].setdefault(match["model"], {}).setdefault(match["effort"], [])

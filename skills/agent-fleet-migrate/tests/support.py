@@ -46,7 +46,8 @@ class MigrateCase(unittest.TestCase):
 
     def scan(self, *paths: Path, fleet: str | None = FLEET, **settings: object) -> list[Result]:
         """Return the conversions of paths, or of the whole folder."""
-        chosen = model.Settings(ZoneInfo(ZONE), NOW, fleet, **{"agent_types": TYPES, **settings})
+        given = {"agent_types": TYPES, "config_home": self.root / "config", **settings}
+        chosen = model.Settings(ZoneInfo(ZONE), NOW, fleet, **given)
         return files.scan(list(paths) or [self.root], chosen)
 
     def convert(self, name: str, text: str, *, given: dict[str, object] | None = None,

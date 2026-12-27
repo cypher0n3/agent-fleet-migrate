@@ -6,12 +6,11 @@ import re
 from pathlib import Path
 
 from .. import budget_state, documents, names, old_log, times, yaml_lite
+from ..budget_events import DRIFTS
 from ..model import Job, Output, header
 from ..watch_windows import Windows
 
 KIND = "budget-watch"
-# Old drift states and their new names; a length that differs from the expected one is a mismatch.
-_DRIFTS = {"moved": "moved", "length": "mismatch"}
 _FAILED = re.compile(r"error-(\d+)")
 _OUTCOMES = frozenset({"delivered", "queued", "missing", "blocked"})
 
@@ -29,9 +28,9 @@ def matches(path: Path, data: object) -> bool:
 def convert(job: Job) -> Output:
     """Return the new budget watch file."""
     data = job.source.data
-    folders = job.source.path.parent.parent.glob("fleet-monitor/*")
+    folders = sorted(job.source.path.parent.parent.glob("fleet-monitor/*"))
     lines = sorted((line for folder in folders for line in old_log.read(folder, job)), key=lambda line: line.at)
-    ended, windows = budget_state.last_windows(lines, job), Windows(lines, job)
+    ended, windows = budget_state.last_windows(lines, job), Windows(lines, folders, job)
     for name, pool in data["pools"].items():
         where = f"pool {name}"
         sample = pool.get("last_sample")
@@ -51,13 +50,16 @@ def convert(job: Job) -> Output:
 
 
 def _window(text: str, job: Job, where: str) -> dict[str, object]:
-    """Return a window as its own fields; old alerts joined the reading's time or a drift state to it."""
+    """Return a window as its own fields; old alerts joined the reading's time or a drift state to it.
+
+    An outage alert has only the time of its tick.
+    """
     parts = text.split("|")
-    drift = {"drift": _DRIFTS[parts.pop(0)]} if parts[0] in _DRIFTS else {}
+    drift = {"drift": DRIFTS[parts.pop(0)]} if parts[0] in DRIFTS else {}
     stamps = [times.convert(part, job, f"{where}.window") for part in parts]
     job.notes.change("window-fields")
     if len(stamps) == 1:
-        return {"read_at": stamps[0]}
+        return {"tick": stamps[0]}
     start, resets, *read = stamps
     return {"start": start, "resets": resets, **({"read_at": read[0]} if read else {}), **drift}
 

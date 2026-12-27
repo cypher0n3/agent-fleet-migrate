@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import times
 from .budget_state import Pools, Reading
@@ -16,8 +17,8 @@ _TICK = timedelta(minutes=1)  # the lines of one tick follow its reading within 
 class Windows:
     """What the old logs say about the windows that the watch judged."""
 
-    def __init__(self, lines: list[Line], job: Job) -> None:
-        self.lines, self.job, self.pools = lines, job, Pools.read(lines, job)
+    def __init__(self, lines: list[Line], folders: list[Path], job: Job) -> None:
+        self.lines, self.job, self.pools = lines, job, Pools.read(lines, folders, job)
 
     def judged(self, kind: str, pool: str, day: str, text: str = "") -> datetime | None:
         """Return when the reading behind an alert was made: by the alert's own log line, else the day's last one."""
@@ -29,7 +30,13 @@ class Windows:
         return same_tick[-1] if same_tick else found[-1]
 
     def complete(self, window: dict[str, object], pool: str, where: str, at: datetime | None = None) -> dict:
-        """Return a window with every field; one that no reading explains is a gap."""
+        """Return a window with every field; one that no reading explains is a gap.
+
+        An outage alert has only its tick, and its window is that of the last readable reading before it.
+        """
+        if "tick" in window:
+            before = self.pools.until(pool, times.parse(window["tick"]))
+            at = before[-1].at if before else None
         if "read_at" not in window:
             window["read_at"] = times.written(at, self.job) if at else times.missing(
                 self.job, where, "window.read_at", self._readings(window, pool))
@@ -58,7 +65,7 @@ class Windows:
 
     def _readings(self, window: dict[str, object], pool: str) -> list[dict[str, str]]:
         """Return the times of the readings that showed a window, newest first."""
-        key = (window["start"], window["resets"])
+        key = (window.get("start"), window.get("resets"))
         return [{"value": times.written(reading.at, self.job), "source": "meter reading"}
                 for reading in reversed(self.pools.readings.get(pool, []))
                 if not reading.error and self._force(reading) == key][:3]

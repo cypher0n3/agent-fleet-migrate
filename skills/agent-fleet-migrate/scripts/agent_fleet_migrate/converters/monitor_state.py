@@ -40,13 +40,13 @@ def convert(job: Job) -> Output:
             job.notes.warn("state-dropped", key)
     folder = job.source.path.parent
     lines = old_log.read(folder, job)
-    pools = budget_state.Pools.read(lines, job)
+    pools = budget_state.Pools.read(lines, [folder], job)
     state = {**header(KIND), "meta": {"created": now, "updated": now}, "heartbeat": heartbeat,
              "daemon": {"state": "stopped", "backoff_seconds": 0, "since": stopped}, "seats": _seats(data, lines, job),
              "captains": {}, "checks": {}, "wakes": {},
              "episodes": {"hung_pane": {}, "missing_captain": {}}, "degraded": {},
              "notifications": note_state.notifications(lines, job), "readings": pools.state(job),
-             "notional": budget_state.notional(lines, pools, job), "notes": note_state.notes(lines, job),
+             "notional": budget_state.notional(lines, folder, pools, job), "notes": note_state.notes(lines, job),
              "send_exceptions": note_state.send_exceptions(lines, job),
              "grants": budget_state.grants(lines, folder, job)}
     job.notes.change("monitor-state")
@@ -57,12 +57,15 @@ def _seats(data: dict, lines: list[old_log.Line], job: Job) -> dict[str, dict]:
     """Return one record per seat from the old anchors, watched agents, and miss counts."""
     seats: dict[str, dict] = {}
     given: dict[str, str] = {}  # the name of each seat that had none
+    holders: dict[str, str] = {}  # the old name or pane that each address stands for
 
     def seat(name: str) -> dict:
         pane = names.watched_pane(name)
         if pane and pane not in given:
             given[pane] = names.missing(job, f"seat {name}", "name", _named(pane, data, lines, job))
         address = given[pane] if pane else names.address(name, job, "seat")
+        if address and holders.setdefault(address, pane or name.partition("@")[0]) != (pane or name.partition("@")[0]):
+            job.notes.problem("seat-name-taken", f"{address}: {holders[address]}, {pane or name}")
         return seats.setdefault(address, {"state": "unknown", "unknown_cause": "unclassified"})
 
     for name, anchor in (data.get("seat_anchor") or {}).items():
