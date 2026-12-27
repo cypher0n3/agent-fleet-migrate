@@ -265,7 +265,9 @@ files:
     def test_format_errors(self) -> None:
         state = {"at": "2026-05-01T08:00:00-04:00", "next_tick_due": None}
         daemon = {"state": "stopped", "backoff_seconds": -1, "since": state["at"]}
-        maps = {key: {} for key in ("captains", "checks", "wakes", "episodes", "degraded", "notifications", "grants")}
+        maps = {key: {} for key in ("captains", "checks", "wakes", "episodes", "degraded", "notifications", "readings",
+                                    "notional", "send_exceptions", "grants")}
+        maps["notes"] = {"last_shown": {}, "held": [], "recent": []}
         found = formats.errors({
             "schema": 1, "kind": "agent-fleet-monitor-state", "meta": {"created": "noon", "updated": state["at"]},
             "heartbeat": state, "daemon": daemon, "seats": {"a": {"state": True}}, **maps})

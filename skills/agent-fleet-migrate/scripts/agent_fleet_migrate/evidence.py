@@ -14,6 +14,7 @@ SOURCES = ("work log", "event log", "inbox")
 _BY = re.compile(r" by (\S+)")
 _FRONT_FROM = re.compile(r"^from: *['\"]?([^'\"\n]+)", re.MULTILINE)
 _FRONT_SENT = re.compile(r"^sent: *['\"]?([^'\"\n]+)", re.MULTILINE)
+_LEVEL = re.compile(r"^Level: (urgent|fyi)$", re.MULTILINE)
 _LATEST = datetime.max.replace(tzinfo=timezone.utc)
 
 
@@ -33,22 +34,50 @@ class Evidence:
 
     statements: list[Statement] = field(default_factory=list)
     agents: dict[str, dict[str, object]] = field(default_factory=dict)
+    watched: list[dict[str, str]] = field(default_factory=list)  # the hang watch's names, as candidates
+    window_hours: dict[str, float] = field(default_factory=dict)  # of each budget pool
+    note_levels: dict[str, str] = field(default_factory=dict)  # of each agent note, by its card's key
+    notional_seats: set[str] = field(default_factory=set)  # with notional work in progress
     wake_lifetime: int = 3600  # seconds; the old default, unless a policy sets another
 
     def read(self, kind: str, path: Path, text: str, data: object) -> None:
         """Take in one old or current file."""
-        if kind == "work-log-day":
-            self._work_log(path, data)
-        elif kind == "event-log" and isinstance(data, list):
-            self._events(path, data)
-        elif kind == "message":
+        if kind == "message":
             sender, sent = _FRONT_FROM.search(text), _FRONT_SENT.search(text)
             if sender and sent:
                 self.statements.append(Statement(text, sender[1].strip(), sent[1].strip(), str(path)))
-        elif kind == "policy":
-            self.wake_lifetime = (data.get("prompting") or {}).get("wake_file_ttl_seconds", self.wake_lifetime)
-        elif kind == "config":
-            self._agents(data)
+        elif kind == "work-log-day":
+            self._work_log(path, data)
+        elif kind == "event-log" and isinstance(data, list):
+            self._events(path, data)
+        else:
+            readers = {"policy": self._policy, "config": self._agents, "hang-watch": self._watch,
+                       "decision-log": self._notes, "todo": self._tasks}
+            if kind in readers:
+                readers[kind](data)
+
+    def _policy(self, data: dict) -> None:
+        self.wake_lifetime = (data.get("prompting") or {}).get("wake_file_ttl_seconds", self.wake_lifetime)
+        for pool in (data.get("budget") or {}).get("pools") or []:
+            if pool.get("window_hours"):
+                self.window_hours[pool["name"]] = pool["window_hours"]
+
+    def _watch(self, data: dict) -> None:
+        self.watched += [{"value": seat, "source": "hang watch"} for seats in data.values() for seat in seats or []
+                         if isinstance(seat, str) and ":" not in seat]
+
+    def _notes(self, data: dict) -> None:
+        for card in [*(data.get("open") or []), *(data.get("answered") or [])]:
+            level = _LEVEL.search(card.get("context") or "")
+            if level and str(card.get("key")).startswith("note:"):
+                self.note_levels[card["key"]] = level[1]
+
+    def _tasks(self, data: dict) -> None:
+        for task in data.get("todos") or data.get("subtasks") or []:
+            if task.get("status") == "in_progress" and "notional" in (task.get("tags") or []):
+                holder = task.get("claimed_by") or task.get("assignee")
+                self.notional_seats.add(str(holder.get("name") if isinstance(holder, dict) else holder))
+            self._tasks(task)
 
     def _work_log(self, path: Path, data: dict) -> None:
         for entry in data["entries"]:

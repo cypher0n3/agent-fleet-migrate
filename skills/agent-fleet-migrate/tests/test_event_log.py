@@ -18,7 +18,19 @@ CASES = {
         "event": "miss", "subject": ALICE, "data": {"count": 2, "reason": "backlog"}, "detail": "notice"},
     "MISS often alice backlog: notice": {"event": "note", "detail": "MISS often alice backlog: notice"},
     "MISS 2": {"event": "note", "detail": "MISS 2"},
-    "GRANT-REMOVE g-1 by operator": {"event": "grant_remove", "subject": "g-1", "actor": "operator@harbor"},
+    "GRANT-REMOVE g-1 by operator": {
+        "event": "budget_end", "actor": "operator@harbor", "data": {"id": "g-1", "name": "operator@harbor"}},
+    "GRANT-ADD g-1 pool-a 2.5 2026-05-01T12:00:00Z by operator": {
+        "event": "budget_add", "subject": "pool-a", "actor": "operator@harbor", "detail": f"until {AT}",
+        "data": {"id": "g-1", "type": "grant", "pool": "pool-a", "value": 2.5, "name": "operator@harbor"}},
+    "GRANT-START pool-a g-1 2026-05-01T12:00:00Z used=4": {
+        "event": "grant_start", "subject": "pool-a", "data": {"grant": "g-1", "read_at": AT, "used": 4}},
+    "BUDGET-ADD h-1 hold pool-a none by alice": {
+        "event": "budget_add", "subject": "pool-a", "actor": ALICE,
+        "data": {"id": "h-1", "type": "hold", "pool": "pool-a", "value": None, "name": ALICE}},
+    'fleet-send-exception: "x-1"; target: "w1:p1"; wrapper_error: "said \\"no\\""; result: "delivered"': {
+        "event": "send_exception",
+        "data": {"id": "x-1", "target": "w1:p1", "wrapper_error": 'said "no"', "result": "delivered"}},
     "BURN pool-a big high 1.5": {
         "event": "burn", "subject": "pool-a", "data": {"model": "big", "effort": "high", "rate": 1.5}},
     "agents launch bob pane=w1:p3 session=s-1": {
@@ -54,10 +66,10 @@ class EventLogTest(MigrateCase):
 
     def test_ids_take_the_new_time_form(self) -> None:
         text = yaml_lite.dumps(["2026-05-01T12:00:00Z REVIEW-RETRY alice 20260501T120000Z-ab",
-                                "2026-05-01T12:00:00Z BUDGET-END p-day-target-20260501T120000Z-2"])
+                                "2026-05-01T12:00:00Z BUDGET-END p-day-target-20260501T120000Z-2 by alice"])
         events = self.convert("event_log.yaml", text)[0]["events"]
         self.assertEqual(events[0]["data"], {"wake_id": "20260501T080000-0400-ab"})
-        self.assertEqual(events[1]["subject"], "p-day_target-20260501T080000-0400-2")
+        self.assertEqual(events[1]["data"]["id"], "p-day_target-20260501T080000-0400-2")
 
     def test_line_without_a_time_is_a_gap(self) -> None:
         name = "fleet-monitor/reef/event_log.yaml.bak-20260501T120000-1-rotate"

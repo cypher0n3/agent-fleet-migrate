@@ -24,7 +24,11 @@ kinds:
       wakes: map
       episodes: map
       degraded: map
-      notifications: map
+      notifications: notifications
+      readings: pool_readings
+      notional: notional_pools
+      notes: notes
+      send_exceptions: send_exceptions
       grants: grants
   wake-log:
     required:
@@ -213,7 +217,155 @@ rules:
     values: grant
   grant:
     required:
-      status: code
+      status: grant_status
+      started_at: time?
+      baseline: number?
+    when:
+      status:
+        started:
+          - started_at
+          - baseline
+  grant_status:
+    type: string
+    one_of:
+      - granted
+      - started
+      - expired
+      - revoked
+  notifications:
+    values: notification
+  notification:
+    required:
+      state: notification_state
+      at: time
+      detail: text?
+  notification_state:
+    type: string
+    one_of:
+      - sent
+      - failed
+      - held_quiet_hours
+      - held_rate_limit
+      - dropped
+  pool_readings:
+    values: readings
+  readings:
+    required:
+      latest: reading?
+      latest_ok: reading?
+      latest_live: reading?
+      latest_settled: reading?
+      last_no_drift: reading?
+      day_start: reading?
+      recent: reading_list
+  reading_list:
+    type: list
+    items: reading
+  reading:
+    required:
+      read_at: time
+      result: reading_result
+      dry_run: flag
+    optional:
+      used: number
+      start: time
+      resets: time
+      drift: budget_drift
+      early_reset: flag
+      free_resets: count
+      applicable: flag
+      free_expires: time
+      error: filled
+    when:
+      result:
+        ok:
+          - used
+          - start
+          - resets
+          - drift
+          - early_reset
+        unreadable:
+          - error
+  reading_result:
+    type: string
+    one_of:
+      - ok
+      - unreadable
+  notional_pools:
+    values: notional_pool
+  notional_pool:
+    required:
+      seats: notional_seats
+      burn_check: burn_check?
+      burn: map
+  notional_seats:
+    values: notional_seat
+  notional_seat:
+    required:
+      kind: filled
+      model: filled
+      effort: filled
+      started_at: time
+      used: number
+      resets: time
+  burn_check:
+    required:
+      started_at: time
+      used: number
+      resets: time
+  notes:
+    required:
+      last_shown: note_times
+      held: held_notes
+      recent: recent_notes
+  note_times:
+    values: time
+  held_notes:
+    type: list
+    items: held_note
+  held_note:
+    required:
+      key: filled
+      at: time
+      cause: hold_cause
+  hold_cause:
+    type: string
+    one_of:
+      - rate_limit
+      - quiet_hours
+  recent_notes:
+    type: list
+    items: recent_note
+  recent_note:
+    required:
+      at: time
+      level: note_level
+      result: note_result
+  note_level:
+    type: string
+    one_of:
+      - urgent
+      - fyi
+  note_result:
+    type: string
+    one_of:
+      - sent
+      - failed
+      - skipped
+  send_exceptions:
+    values: send_exception
+  send_exception:
+    required:
+      target: filled
+      wrapper_error: filled
+      result: send_result
+      at: time
+  send_result:
+    type: string
+    one_of:
+      - delivered
+      - not-delivered
+      - unknown
   wake_entries:
     type: list
     items: wake_entry
@@ -318,10 +470,18 @@ rules:
   budget_pools:
     values: budget_pool
   budget_pool:
+    required:
+      last_window: budget_shortfall?
     optional:
       last_sample: budget_sample
       book: budget_book
       amount_markers: budget_markers
+  budget_shortfall:
+    required:
+      at: time
+      used: number
+      target: number
+      short: number
   budget_sample:
     required:
       used: number

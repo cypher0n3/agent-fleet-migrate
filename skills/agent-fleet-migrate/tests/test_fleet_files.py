@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agent_fleet_migrate import yaml_lite
 from support import FLEET, MigrateCase
 
 STATE = "fleet-monitor/harbor/state.yaml"
@@ -40,32 +41,176 @@ captains:
         self.assertEqual(seats["carol@harbor"]["watch"], {"state": "missing", "misses": 2})
         self.assertEqual(dict(result.notes.warnings), {("state-dropped", "unresolved_wakes"): 1})
 
-    def test_seat_with_no_name_is_left_to_the_monitor(self) -> None:
-        data, result = self.convert(STATE, """heartbeat: '2026-05-01T12:00:00Z'
+    def test_seat_with_no_name_is_a_gap(self) -> None:
+        self.put("config/agent-fleet/fleets/harbor/hang_watch.yaml", "alice: [bob, 'pane:wJ:p6']\ncarol: []\n")
+        self.put("config/agent-fleet/fleet-config.yaml", "fleet: harbor\nagents: {alice: {role: captain}, dave: {}}\n")
+        self.put("fleet-monitor/harbor/event_log.yaml", "- 2026-05-01T12:00:00Z agents launch erin pane=wJ:p6\n")
+        path = self.put(STATE, """heartbeat: '2026-05-01T12:00:00Z'
 next_tick_due: '2026-05-01T12:01:00Z'
-captains: {alice: {misses: {'pane:wJ:p6': 1, carol: 2}}}
-""", given=STOPPED)
-        self.assertEqual(list(data["seats"]), ["carol@harbor"])
-        self.assertEqual(dict(result.notes.warnings), {("unnamed-seat-dropped", "pane:wJ:p6"): 1})
+seat_anchor: {alice: {pane_id: 'w1:p1', kind: claude}}
+captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:p6', kind: pi, hash: ab, since: 1}}}}
+""")
+        gaps = {(gap["record"], gap["field"]): [(item["value"], item["source"]) for item in gap["candidates"]]
+                for result in self.scan() if result.path == path for gap in result.notes.gaps}
+        self.assertEqual(gaps[("seat pane:wJ:p6", "name")], [
+            ("erin", "event log"), ("bob", "hang watch"), ("dave@harbor", "agents map")])
+        fill = self.fill({}, {str(path): {"*": STOPPED, "seat pane:wJ:p6": {"name": "erin"}}})
+        result = next(result for result in self.scan(fill=fill) if result.path == path)
+        self.assertEqual(result.state, "old")
+        self.assertIn("  erin@harbor:\n", result.after.decode("utf-8"))
 
-    def test_grants_come_from_the_event_log(self) -> None:
-        self.put("fleet-monitor/harbor/event_log.yaml.bak-1-rotate", """
-- 2026-05-01T12:00:00Z GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator
-- 2026-05-01T12:00:00Z GRANT-ADD b p 2 2026-05-02T00:00:00Z by operator
-- 2026-05-01T12:00:00Z GRANT-ADD c p 2 2026-05-02T00:00:00Z by operator
-- 2026-05-01T12:00:00Z GRANT-ADD d p 2 2026-07-01T00:00:00Z by operator
+    def log(self, *lines: str, backup: str = "") -> None:
+        """Write an event log, or a rotated backup of one, whose lines begin at the hour given before each text."""
+        text = yaml_lite.dumps([f"{line.partition(' ')[0]}:00:00Z {line.partition(' ')[2]}" for line in lines])
+        self.put(f"fleet-monitor/harbor/event_log.yaml{backup}", text)
+
+    def state(self, **given: object) -> dict:
+        """Return the new state of a fleet whose old state holds nothing."""
+        return self.convert(STATE, "captains: {}\n", given={**STOPPED, **given})[0]
+
+    def test_grants(self) -> None:
+        self.put("quartermaster/budget-records.yaml", """records:
+  - {id: r1, kind: grant, scope: {fleet: harbor}, until: '2026-07-01T00:00:00Z'}
+  - {id: r2, kind: grant, scope: {}, until: '2026-07-01T00:00:00Z'}
+  - {id: r3, kind: grant, scope: {fleet: reef}, until: '2026-07-01T00:00:00Z'}
+  - {id: r4, kind: grant, scope: {}, until: '2026-05-01T00:00:00Z', supersedes: r2}
+  - {id: r5, kind: cap, scope: {}}
 """)
-        self.put("fleet-monitor/harbor/event_log.yaml", """
-- 2026-05-01T12:00:00Z GRANT-START p a 2026-05-01T12:00:00Z used=1
-- 2026-05-01T12:00:00Z GRANT-REMOVE c by operator
-- 2026-05-01T12:00:00Z GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator carried-from x
-""")
-        data, _ = self.convert(STATE, "captains: {}\n", given=STOPPED)
-        self.assertEqual({name: grant["status"] for name, grant in data["grants"].items()},
-                         {"a": "started", "b": "expired", "c": "revoked", "d": "granted"})
-        self.assertEqual(set(self.gaps(STATE, "captains: {}\n")), {("monitor", name) for name in STOPPED})
+        self.log("2026-05-01T12 GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator",
+                 "2026-05-01T12 GRANT-ADD b p 2 2026-05-02T00:00:00Z by operator",
+                 "2026-05-01T12 GRANT-ADD c p 2 2026-07-01T00:00:00Z by operator",
+                 "2026-05-01T12 BUDGET-ADD d grant p 2.0 by operator", backup=".bak-1-rotate")
+        self.log("2026-05-01T12 GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator carried-from x",
+                 "2026-05-01T13 GRANT-START p a 2026-05-01T12:00:00Z used=1.5",
+                 "2026-05-01T13 GRANT-REMOVE c by operator",
+                 "2026-05-01T13 GRANT-START p r1 2026-05-01T12:00:00Z used=lost")
+        unused = {"started_at": None, "baseline": None}
+        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("grant r1", "baseline")], [])
+        self.assertEqual(self.state(baseline="4")["grants"], {
+            "a": {"status": "started", "started_at": NOON, "baseline": 1.5}, "b": {"status": "expired", **unused},
+            "c": {"status": "revoked", **unused}, "d": {"status": "granted", **unused},
+            "r1": {"status": "started", "started_at": NOON, "baseline": 4}, "r2": {"status": "revoked", **unused}})
+
+    def test_files_converted_before_the_state_are_a_problem(self) -> None:
         self.put("fleet-monitor/harbor/event_log.yaml", "schema: 1\nkind: agent-fleet-event-log\nevents: []\n")
-        self.assertEqual(self.problems(STATE, "captains: {}\n")[0][0], "event-log-already-converted")
+        self.put("quartermaster/budget-records.yaml", "records:\n  - {id: r1, type: grant}\n")
+        self.assertEqual([code for code, _ in self.problems(STATE, "captains: {}\n")],
+                         ["event-log-already-converted", "budget-records-already-converted"])
+
+    def test_readings(self) -> None:
+        self.put("config/agent-fleet/fleets/harbor/policy.yaml",
+                 "budget: {pools: [{name: p, window_hours: 24}, {name: q}]}\n")
+        window = "start=2026-05-31T00:00:00Z resets=2026-06-01T00:00:00Z"
+        moved = "start=2026-05-31T00:00:00Z resets=2026-06-01T02:00:00Z"
+        late = "start=2026-06-01T08:00:00Z resets=2026-06-02T08:00:00Z"
+        self.log(f"2026-05-31T02 METER p 2026-05-31T02:00:00Z ok used=4 {window}",
+                 f"2026-05-31T20 METER p 2026-05-31T20:00:00Z ok used=6.5 {window} free_resets=1 applicable=false "
+                 "free_expires=2026-05-01T12:00:00Z",
+                 f"2026-05-31T21 METER p 2026-05-31T21:00:00Z ok used=7 {moved}",
+                 f"2026-06-01T08 METER p 2026-06-01T08:00:00Z ok used=0 {late}",
+                 f"2026-06-01T09 METER p 2026-06-01T09:00:00Z ok used=0 {late} dry-run",
+                 "2026-06-01T10 METER p 2026-06-01T10:00:00Z unreadable: command exited 3 dry-run",
+                 f"2026-05-31T02 METER q 2026-05-31T02:00:00Z ok used=4 {window}",
+                 f"2026-05-31T03 METER q 2026-05-31T03:00:00Z ok used=4 {moved}",
+                 "2026-05-31T04 METER q 2026-05-31T04:00:00Z ok used=1 "
+                 "start=2026-05-31T03:30:00Z resets=2026-06-01T05:30:00Z",
+                 "2026-05-31T02 METER r 2026-05-31T02:00:00Z unreadable: no output")
+        found = {result.path.name: result for result in self.scan(
+            fill=self.fill({}, {str(self.put(STATE, "captains: {}\n")): {"*": STOPPED}}))}["state.yaml"]
+        self.assertEqual(found.state, "old")
+        data = yaml_lite.loads(found.after.decode("utf-8"))["readings"]
+        pool = data["p"]
+        self.assertEqual(pool["latest"], {"read_at": "2026-06-01T06:00:00-04:00", "result": "unreadable",
+                                          "dry_run": True, "error": "command exited 3"})
+        self.assertEqual({key: pool[key] and pool[key]["read_at"][5:13] for key in pool if key != "recent"}, {
+            "latest": "06-01T06", "latest_ok": "06-01T05", "latest_live": "06-01T04", "latest_settled": "06-01T05",
+            "last_no_drift": "06-01T05", "day_start": "06-01T04"})
+        self.assertEqual([(item["read_at"][5:13], item.get("drift"), item.get("early_reset"))
+                          for item in pool["recent"]],
+                         [("05-31T16", "none", False), ("05-31T17", "mismatch", False), ("06-01T04", "none", False),
+                          ("06-01T06", None, None)])
+        self.assertEqual({key: pool["recent"][0][key] for key in ("used", "free_resets", "applicable", "free_expires")},
+                         {"used": 6.5, "free_resets": 1, "applicable": False, "free_expires": NOON})
+        self.assertEqual((data["q"]["latest"]["drift"], data["q"]["latest"]["early_reset"]), ("none", True))
+        self.assertEqual(data["q"]["last_no_drift"]["used"], 1)
+        self.assertIsNone(data["r"]["latest_ok"])
+
+    def test_a_moved_window(self) -> None:
+        self.log("2026-05-31T02 METER p 2026-05-31T02:00:00Z ok used=4 "
+                 "start=2026-05-31T00:00:00Z resets=2026-06-01T00:00:00Z",
+                 "2026-05-31T03 METER p 2026-05-31T03:00:00Z ok used=5 "
+                 "start=2026-05-31T00:00:00Z resets=2026-06-01T02:00:00Z")
+        pool = self.state()["readings"]["p"]
+        self.assertEqual((pool["latest"]["drift"], pool["last_no_drift"]["used"]), ("moved", 4))
+
+    def test_small_shifts_of_a_window_add_up_to_a_move(self) -> None:
+        self.log(*(f"2026-05-31T0{hour} METER p 2026-05-31T0{hour}:00:00Z ok used={hour} "
+                   f"start=2026-05-31T00:00:00Z resets=2026-06-01T0{hour - 2}:{minutes}:00Z"
+                   for hour, minutes in ((2, "00"), (3, "00"), (4, "00"))))
+        recent = self.state()["readings"]["p"]
+        self.assertEqual((recent["latest"]["drift"], recent["last_no_drift"]["used"]), ("moved", 3))
+
+    def test_notional_work(self) -> None:
+        self.put("agents/_data/todos.yaml", """todos:
+  - {id: a, status: in_progress, tags: [notional], claimed_by: s1}
+  - id: b
+    status: pending
+    subtasks:
+      - {id: c, status: in_progress, tags: [notional], assignee: {kind: agent, name: s2}}
+""")
+        self.log("2026-05-01T10 METER p 2026-05-01T10:00:00Z ok used=1 "
+                 "start=2026-05-01T00:00:00Z resets=2026-05-01T12:00:00Z",
+                 "2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1",
+                 "2026-05-01T11 NOTIONAL-START p s2 claude big high 2026-05-01T11:00:00Z used=2",
+                 "2026-05-01T11 NOTIONAL-START p gone claude big high 2026-05-01T09:00:00Z used=2",
+                 *(f"2026-05-01T12 BURN p big high {rate}" for rate in range(12)),
+                 "2026-05-01T12 BURN q big low 1.5")
+        path = self.put(STATE, "captains: {}\n")
+        gaps = next(result for result in self.scan() if result.path == path).notes.gaps
+        self.assertEqual([(gap["record"], gap["candidates"][0]["value"]) for gap in gaps if gap["field"] == "resets"],
+                         [("notional seat s2", NOON)])
+        fill = self.fill({}, {str(path): {"*": {**STOPPED, "resets": NOON}}})
+        after = next(result for result in self.scan(fill=fill) if result.path == path).after
+        pools = yaml_lite.loads(after.decode("utf-8"))["notional"]
+        self.assertEqual(pools["q"], {"seats": {}, "burn_check": None, "burn": {"big": {"low": [1.5]}}})
+        pool = pools["p"]
+        start = {"started_at": "2026-05-01T06:00:00-04:00", "used": 1, "resets": NOON}
+        self.assertEqual(pool["burn_check"], start)
+        self.assertEqual(pool["seats"]["s1"], {"kind": "claude", "model": "big", "effort": "high", **start})
+        self.assertEqual(list(pool["seats"]), ["s1", "s2"])
+        self.assertEqual(pool["burn"], {"big": {"high": list(range(2, 12))}})
+
+    def test_notes_and_send_exceptions(self) -> None:
+        self.put("agents/_data/decisions.yaml", """meta: {}
+answered: []
+open:
+  - {letter: A, key: 'note:harbor:a:1', context: "Text\\n\\nLevel: urgent"}
+  - {letter: B, key: 'note:harbor:a:2', context: "Text\\n\\nLevel: fyi"}
+  - {letter: C, key: other}
+""")
+        sent = 'fleet-send-exception: "x"; target: "w1:p1"; wrapper_error: "none"; result: '
+        self.log("2026-05-01T12 NOTIFY note:harbor:a:1 sent", "2026-05-01T12 NOTIFY note:harbor:a:0 sent",
+                 "2026-05-31T20 NOTIFY note:harbor:a:2 skipped: quiet hours",
+                 "2026-05-31T21 NOTIFY note:harbor:a:3 skipped: rate limit, dropped",
+                 "2026-05-31T22 NOTIFY hung:a failed: no display", "2026-05-01T12 NOTIFY note:harbor:a:1 sent",
+                 f'2026-05-01T11 {sent}"unknown"', f'2026-05-01T12 {sent}"delivered"')
+        path = self.put(STATE, "captains: {}\n")
+        gaps = next(result for result in self.scan() if result.path == path).notes.gaps
+        self.assertEqual([gap["record"] for gap in gaps if gap["field"] == "level"], ["note note:harbor:a:3"])
+        fill = self.fill({}, {str(path): {"*": {**STOPPED, "level": "fyi"}}})
+        result = next(result for result in self.scan(fill=fill) if result.path == path)
+        data = yaml_lite.loads(result.after.decode("utf-8"))
+        held = "2026-05-31T16:00:00-04:00"
+        self.assertEqual(data["notes"], {
+            "last_shown": {"urgent": NOON}, "held": [{"key": "note:harbor:a:2", "at": held, "cause": "quiet_hours"}],
+            "recent": [{"at": held, "level": "fyi", "result": "skipped"},
+                       {"at": "2026-05-31T17:00:00-04:00", "level": "fyi", "result": "skipped"}]})
+        self.assertEqual({key: item["state"] for key, item in data["notifications"].items()}, {
+            "note:harbor:a:1": "sent", "note:harbor:a:0": "sent", "note:harbor:a:2": "held_quiet_hours",
+            "note:harbor:a:3": "dropped", "hung:a": "failed"})
+        self.assertEqual(data["send_exceptions"], {
+            "x": {"target": "w1:p1", "wrapper_error": "none", "result": "delivered", "at": NOON}})
+        self.assertEqual(list(result.notes.warnings), [("note-level-unknown", "note:harbor:a:0")])
 
     def test_empty_event_log(self) -> None:
         self.put("fleet-monitor/harbor/event_log.yaml", "")
@@ -73,6 +218,14 @@ captains: {alice: {misses: {'pane:wJ:p6': 1, carol: 2}}}
 
 
 class BudgetWatchTest(MigrateCase):
+    def test_newest_finished_window(self) -> None:
+        for fleet, hour, used in (("harbor", 11, 70), ("reef", 12, 79)):
+            self.put(f"fleet-monitor/{fleet}/event_log.yaml",
+                     f"- 2026-05-01T{hour}:00:00Z WINDOW-END p used={used} target=100.5 short=21.5\n")
+        data, _ = self.convert("quartermaster/budget-watch.yaml", "pools: {p: {down: false}, q: {down: false}}\n")
+        self.assertEqual(data["pools"]["p"]["last_window"], {"at": NOON, "used": 79, "target": 100.5, "short": 21.5})
+        self.assertIsNone(data["pools"]["q"]["last_window"])
+
     def test_file(self) -> None:
         alert = ("day: '2026-05-01', kind: STOP, pool: p, scope: '', line: 1, values: {}, text: x, "
                  "outcomes: {alice: delivered, bob: error-12, operator: 'error: gone'}, complete: false, logged: true, "

@@ -11,6 +11,8 @@ _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 _BARE = re.compile(_NAME)
 _ADDRESS = re.compile(f"{_NAME}@{_NAME}")
 _PANE = re.compile(r"pane:(?P<marked>.+)|(?P<bare>w\w+:p\w+)")
+LAUNCH = re.compile(r"agents (?P<action>launch|relaunch|stop) (?P<agent>\S+) pane=(?P<pane>\S+)"
+                    r"(?: session=(?P<session>.*?))?(?: (?P<outcome>pending|failed))?")
 _NO_PANE = "outside herdr"
 _BUDGET_ID = re.compile(r"(?P<pool>.+?)-(?P<type>target|day-target|cap|ceiling|grant|hold|cost-hint|warn)-(?=\d{8}T)")
 MONITOR = "fleet-monitor"

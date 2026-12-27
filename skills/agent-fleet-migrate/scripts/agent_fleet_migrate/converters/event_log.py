@@ -6,16 +6,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import evidence, names, times, yaml_lite
+from .. import evidence, names, note_state, old_log, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "event-log"
 _FILE = re.compile(r"event_log\.yaml(?:\.bak-.+-rotate)?")
-CARRIED = re.compile(r"(?P<text>.*) carried-from \S+", re.DOTALL)
-_AGENTS = re.compile(r"agents (?P<action>launch|relaunch|stop) (?P<agent>\S+) pane=(?P<pane>\S+)"
-                     r"(?: session=(?P<session>.*?))?(?: (?P<outcome>pending|failed))?")
 _PAIR = re.compile(r"(?P<key>[a-z][a-z0-9_-]*)=(?P<value>\S+)")
 _DEGRADED = re.compile(r"(?P<word>DEGRADED|RECOVERED) (?P<component>[^:;]+): (?P<condition>[^;]+)(?:; (?P<detail>.+))?")
+_BUDGET = re.compile(r"(?:GRANT-ADD (?P<grant>\S+) (?P<grant_pool>\S+) (?P<amount>\S+) (?P<until>\S+)"
+                     r"|BUDGET-ADD (?P<added>\S+) (?P<type>\S+) (?P<pool>\S+) (?P<value>\S+)"
+                     r"|(?:GRANT-REMOVE|BUDGET-END) (?P<ended>\S+)) by (?P<name>\S+)")
 _ACTOR = re.compile(r"(?P<text>.*) by (?P<actor>\S+)")
 
 
@@ -37,11 +37,8 @@ FORMS = {
     "REVIEW-RETRY": Form(("agent", "wake_id"), "agent"),
     "METER": Form(("pool", "read_at", "status"), "pool"),
     "GRANT-START": Form(("pool", "grant", "read_at"), "pool"),
-    "GRANT-ADD": Form(("grant", "pool", "amount", "until"), "grant"),
-    "GRANT-REMOVE": Form(("grant",), "grant"),
     "NOTIONAL-START": Form(("pool", "seat", "kind", "model", "effort", "read_at"), "pool"),
     "BURN": Form(("pool", "model", "effort", "rate"), "pool"),
-    "BUDGET-END": Form(("record",), "record"),
     "BUDGET-OVERRIDE": Form(("fleet", "agent", "pool"), "agent"),
     "OVER-ALLOCATION": Form(("fleet", "agent"), "agent"),
     "WINDOW-END": Form(("pool",), "pool"),
@@ -82,17 +79,16 @@ def _event(line: str, job: Job, number: int, before: object) -> dict[str, object
         at = times.missing(job, f"line {number}", "at", [
             *evidence.given(before, "line before it"), {"value": line, "source": "text of the line"}])
         return {"at": at, "event": "note", "detail": line}
-    carried = CARRIED.fullmatch(text)
-    text = carried["text"] if carried else text
-    event = {"at": times.convert(head, job, "event"),
-             **(_agent_event(text, job) or _degraded(text) or _formed(text, job) or {"event": "note", "detail": text})}
+    text = old_log.uncarried(text)
+    known = _agent_event(text, job) or _degraded(text) or _budget(text, job) or _exception(text) or _formed(text, job)
+    event = {"at": times.convert(head, job, "event"), **(known or {"event": "note", "detail": text})}
     job.notes.change("event-record", str(event["event"]))
     return event
 
 
 def _agent_event(text: str, job: Job) -> dict[str, object] | None:
     """Read a launch, relaunch, or stop line."""
-    match = _AGENTS.fullmatch(text)
+    match = names.LAUNCH.fullmatch(text)
     agent = names.lookup(match["agent"], job) if match else None
     if match is None or agent is None:
         return None
@@ -108,6 +104,28 @@ def _degraded(text: str) -> dict[str, object] | None:
     detail = {"detail": match["detail"]} if match["detail"] else {}
     return {"event": match["word"].lower(), "subject": match["component"], "data": {"condition": match["condition"]},
             **detail}
+
+
+def _budget(text: str, job: Job) -> dict[str, object] | None:
+    """Read a line that added or ended a budget record; a grant is one, and its line had its own words."""
+    match = _BUDGET.fullmatch(text)
+    if match is None:
+        return None
+    name = names.address(match["name"], job, "event")
+    if match["ended"]:
+        ended = {"id": names.budget_id(match["ended"], job), "name": name}
+        return {"event": "budget_end", "actor": name, "data": ended}
+    pool, value = match["pool"] or match["grant_pool"], match["value"] or match["amount"]
+    until = {"detail": f"until {times.convert(match['until'], job, 'event')}"} if match["until"] else {}
+    return {"event": "budget_add", "subject": pool, "actor": name, "data": {
+        "id": names.budget_id(match["added"] or match["grant"], job), "type": names.snake(match["type"] or "grant"),
+        "pool": pool, "value": None if value == "none" else old_log.number(value), "name": name}, **until}
+
+
+def _exception(text: str) -> dict[str, object] | None:
+    """Read an encoded send-exception line."""
+    fields = note_state.send_exception(text)
+    return {"event": "send_exception", "data": fields} if fields else None
 
 
 def _formed(text: str, job: Job) -> dict[str, object] | None:
@@ -134,7 +152,7 @@ def _value(key: str, word: str, job: Job) -> object:
         return None
     if key == "wake_id":
         return times.convert_id(word, job)
-    if key in ("record", "grant"):
+    if key == "grant":
         return names.budget_id(word, job)
     if key in ("reason", "status", "outcome"):
         return word.removesuffix(":")

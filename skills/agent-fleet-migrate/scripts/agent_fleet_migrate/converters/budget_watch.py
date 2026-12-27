@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import documents, names, times, yaml_lite
+from .. import budget_state, documents, names, old_log, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "budget-watch"
@@ -28,12 +28,16 @@ def matches(path: Path, data: object) -> bool:
 def convert(job: Job) -> Output:
     """Return the new budget watch file."""
     data = job.source.data
+    folders = job.source.path.parent.parent.glob("fleet-monitor/*")
+    ended = budget_state.last_windows(sorted((line for folder in folders for line in old_log.read(folder, job)),
+                                             key=lambda line: line.at), job)
     for name, pool in data["pools"].items():
         where = f"pool {name}"
         sample = pool.get("last_sample")
         if sample:
             times.convert_field(sample, "read_at", job, where)
             sample["window"] = _window(sample["window"], job, where)
+        pool["last_window"] = ended.get(name)
         for alert in pool.get("book", {}).values():
             _alert(alert, job, where)
         if "amount_markers" in pool:
