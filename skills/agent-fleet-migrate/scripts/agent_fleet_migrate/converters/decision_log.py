@@ -58,7 +58,7 @@ def _card(card: dict, job: Job) -> dict:
         times.convert_field(entry, "at", job, f"{where} option_history")
     for key in ("requester", "owner"):
         names.convert_field(card, key, job, where)
-    refs.convert_field(card, "blocks", job)
+    refs.convert_blocks(card, job, where)
     _role(card, job, where)
     changes = [{"status": "open", "at": card["created"], "by": card.get("requester")},
                *_default(card, job, where), *_resolution(card, job, where)]
@@ -230,6 +230,6 @@ def _answer(card: dict, answer: dict, job: Job, where: str) -> None:
 
 
 def place(text: str) -> dict[str, str]:
-    """Return where evidence was seen as a kind and a reference (P-07); text in no other form names a channel."""
+    """Return where evidence was seen as a type and a reference (P-07); text in no other form names a channel."""
     kind, match = next((kind, match) for kind, pattern in _PLACES if (match := pattern.fullmatch(text)))
-    return {"kind": kind, "ref": match[1]}
+    return {"type": kind, "ref": match[1]}

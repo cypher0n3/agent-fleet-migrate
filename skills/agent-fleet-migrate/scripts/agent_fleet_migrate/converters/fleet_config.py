@@ -25,16 +25,20 @@ def matches(path: Path, data: object) -> bool:
 
 
 def convert(job: Job) -> Output:
-    """Return the configuration with the header, the current role names, and the kinds of a removed kinds file."""
+    """Return the configuration with the header, the current names, and the kinds of a removed kinds file."""
     data, path = job.source.data, job.source.path
     if path.name == KINDS_FILE:
         job.notes.problem("kinds-without-configuration")
         return Output("", path)
+    documents.renamed(data, "kinds", "tuis")
     absorbed = {file: file.read_bytes() for file in _kinds_files(path)}
     for file, content in absorbed.items():
         _merge(data, yaml_lite.loads(content.decode("utf-8-sig"))["agent_kinds"], job, file)
     for fleet in [data, *(data.get("fleets") or {}).values()]:
         roles.rename_each(fleet.get("agents"), job)
+        for entry in (fleet.get("agents") or {}).values():
+            if isinstance(entry, dict):
+                documents.renamed(entry, "kind", "tui")
         meta = fleet.get("meta")
         if isinstance(meta, dict) and str(meta.get("pin_owner")).casefold() == "lead":
             meta["pin_owner"] = "captain"
@@ -50,8 +54,8 @@ def _kinds_files(path: Path) -> list[Path]:
 
 
 def _merge(data: dict, kinds: dict, job: Job, file: Path) -> None:
-    """Add kinds to the configuration; one that says something else there is a problem."""
-    known = data.setdefault("kinds", {})
+    """Add kinds to the configuration's tuis; one that says something else there is a problem."""
+    known = data.setdefault("tuis", {})
     for name, kind in kinds.items():
         if known.setdefault(name, kind) != kind:
             job.notes.problem("kind-differs", f"{name} in {file}")

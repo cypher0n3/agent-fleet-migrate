@@ -27,6 +27,9 @@ def convert(job: Job) -> Output:
     """Return the new registry, with who set each status and when (R-STATE-068)."""
     data = job.source.data
     for backend in data["backends"]:
+        documents.renamed(backend, "kinds", "tuis")
+        if isinstance(backend.get("load"), dict):
+            documents.renamed(backend["load"], "kind", "type")
         where, status = f"backend {backend['name']}", backend["status"]
         if status not in _NEEDS:
             job.notes.problem("unknown-status", f"{where}: {status}")

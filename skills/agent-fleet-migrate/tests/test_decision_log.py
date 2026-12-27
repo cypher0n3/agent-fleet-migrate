@@ -25,7 +25,7 @@ open:
     status: open
     requester: alice
     owner: operator
-    blocks: ['task:T-1', the launch]
+    blocks: ['task:T-1', the launch, 'pr@github:a/b#1', 'https://example.com/a']
     created: '2026-05-01T12:00:00Z'
   - {letter: D, type: question, question: Why?, status: open, created: '2026-05-01T12:00:00Z',
      silent_default: {text: Keep waiting, deadline: '2026-05-02T12:00:00Z'}}
@@ -65,7 +65,7 @@ def block(text: str) -> str:
 ALICE = {"name": "alice", "fleet": "harbor", "type": "coder"}
 OPERATOR = {"name": "operator", "fleet": "harbor", "type": "human"}
 GIVEN = {"history.actor": "alice", "answer.by": "operator", "answer.recorded_by.agent": "alice",
-         "followed_up_at": "not_done", "created": "2026-05-01T12:00:00Z"}
+         "followed_up_at": "not_done", "blocks.type": "card", "created": "2026-05-01T12:00:00Z"}
 OPENED = {"status": "open", "at": "2026-05-01T08:00:00-04:00", "actor": ALICE}
 CLOSED = "2026-05-01T12:00:00-04:00"
 
@@ -80,7 +80,10 @@ class DecisionLogTest(MigrateCase):
         first = cards["AA"]
         self.assertEqual((first["type"], first["blocking"], first["supersedes"]), ("decision", False, ["B"]))
         self.assertEqual((first["requester"], first["owner"]), ("alice@harbor", "operator@harbor"))
-        self.assertEqual(first["blocks"], [{"kind": "task", "id": "T-1"}, {"kind": "other", "id": "the launch"}])
+        self.assertEqual(first["blocks"], [
+            {"type": "task", "id": "T-1"}, {"type": "card", "id": "the launch"},
+            {"type": "pull_request", "tracker": "github", "id": "a/b#1"},
+            {"type": "url", "id": "https://example.com/a", "url": "https://example.com/a"}])
         self.assertEqual(first["option_history"][0]["at"], "2026-05-01T09:00:00-04:00")
         self.assertEqual((first["archived_at"], first["followed_up_at"]), (None, None))
         self.assertEqual(cards["C"]["history"], [OPENED, {"status": "withdrawn", "at": CLOSED, "actor": ALICE}])
@@ -115,7 +118,7 @@ class DecisionLogTest(MigrateCase):
         self.assertEqual(card["closed"], {"note": "Replaced", "superseded_by": "AA", "at": CLOSED})
         self.assertEqual(card["answer"]["recorded_by"], {"pane": "w1:p2", "agent": "alice@harbor"})
         self.assertEqual(card["answer"]["evidence"], {
-            "quote": "b", "where": {"kind": "channel", "ref": "the hallway"}, "when": "2026-05-01T11:00:00-04:00"})
+            "quote": "b", "where": {"type": "channel", "ref": "the hallway"}, "when": "2026-05-01T11:00:00-04:00"})
 
     def test_what_the_old_file_lacks_is_a_gap(self) -> None:
         gaps = self.gaps("decisions.yaml", block(OLD).replace("      by: operator\n", ""))
@@ -131,6 +134,10 @@ class DecisionLogTest(MigrateCase):
         card = {"letter": "A", "type": "question", "status": "open", "created": "2026-05-01T12:00:00Z", **fields}
         text = yaml_lite.dumps({"meta": {"last_ruling": 0}, "open": [card], "answered": []})
         return self.convert("decisions.yaml", text, given={**GIVEN, **(given or {})})[0]["cards"][0]
+
+    def test_a_blocked_item_of_no_known_type_is_a_gap(self) -> None:
+        gaps = self.gaps("decisions.yaml", block(OLD))
+        self.assertEqual(gaps[("card AA", "blocks.1.type")], ["card", "issue", "pull_request", "task", "url"])
 
     def test_kinds(self) -> None:
         card = self.card(question="blocked: need direction: which way?")

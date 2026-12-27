@@ -80,7 +80,7 @@ BUDGET = {
         "budget_add", "pool-a", None, ALICE, id="h-1", type="hold", pool="pool-a", value=None, name=ALICE),
     "GRANT-START pool-a g-1 2026-05-01T12:00:00Z used=4": pool("grant_start", grant="g-1", read_at=AT, used=4),
     "NOTIONAL-START pool-a s1 a-b big high 2026-05-01T12:00:00Z used=4": pool(
-        "notional_start", seat="s1", kind="a-b", model="big", effort="high", read_at=AT, used=4),
+        "notional_start", seat="s1", tui="a-b", model="big", effort="high", read_at=AT, used=4),
     "BURN pool-a big high 1.5": pool("burn", model="big", effort="high", points_per_hour=1.5),
     "BURN pool-a big high often": event("note", None, "BURN pool-a big high often"),
     "WINDOW-END pool-a used=70 target=100.5 short=30.5": pool("window_end", used=70, target=100.5, short=30.5),

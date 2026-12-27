@@ -47,11 +47,11 @@ class WorkLogTest(MigrateCase):
         self.assertEqual(first["created"], "2026-05-02T09:00:00-04:00")
         self.assertEqual(first["recorded_at"], "2026-05-02T10:00:00-04:00")
         self.assertEqual(first["refs"], [
-            {"kind": "pr", "id": "12"},
-            {"kind": "task", "tracker": "tracker", "id": "T-4"},
-            {"kind": "other", "id": "https://example.com/a", "url": "https://example.com/a"},
-            {"kind": "other", "id": "see the notes"},
-            {"kind": "other", "id": "unknown:thing"}])
+            {"type": "pr", "id": "12"},
+            {"type": "task", "tracker": "tracker", "id": "T-4"},
+            {"type": "other", "id": "https://example.com/a", "url": "https://example.com/a"},
+            {"type": "other", "id": "see the notes"},
+            {"type": "other", "id": "unknown:thing"}])
         # A winter time gets the winter offset, whatever the date of the migration.
         self.assertEqual(first["appends"][0], {"at": "2026-01-02T09:00:00-05:00", "by": "bob@other",
                                                "text": "Checked again"})

@@ -458,6 +458,10 @@ class RegistryAndPolicyTest(MigrateCase):
                                                "set_by": "operator@harbor", "set_at": NOON})
         text = f"backends:\n  - {{name: a, status: available, set_by: operator@harbor, set_at: '{NOON}'}}\n"
         self.assertEqual(self.convert("backends.yaml", text)[0]["backends"][0]["set_at"], NOON)
+        text = (f"backends:\n  - {{name: a, status: available, set_by: operator@harbor, set_at: '{NOON}', kinds: "
+                "[codex], load: {kind: ollama_ps, path: /api/ps}}\n")
+        backend = self.convert("backends.yaml", text)[0]["backends"][0]
+        self.assertEqual((backend["tuis"], backend["load"]), (["codex"], {"type": "ollama_ps", "path": "/api/ps"}))
         self.assertEqual(self.problems("backends.yaml", "backends:\n" + entry.format("c", "odd")),
                          [("unknown-status", "backend c: odd")])
 
@@ -500,6 +504,14 @@ class ConfigurationTest(MigrateCase):
 """)
         self.assertEqual(data["fleets"]["harbor"],
                          {"meta": {"pin_owner": "captain"}, "agents": {"alice": {"role": "captain"}, "bob": None}})
+
+    def test_agent_entries_name_their_tui(self) -> None:
+        text = "fleet: harbor\nkinds: {sail: {command: sail}}\nagents:\n  alice:\n    kind: codex  # for now\n"
+        path = self.put("agents/fleet-config.yaml", text)
+        after = self.scan(path)[0].after.decode("utf-8")
+        data = yaml_lite.loads(after)
+        self.assertEqual((data["tuis"], data["agents"]), ({"sail": {"command": "sail"}}, {"alice": {"tui": "codex"}}))
+        self.assertIn("tui: codex  # for now", after)
 
     def test_kinds_file_is_merged_and_removed(self) -> None:
         kinds = self.put("agent-kinds.yaml", "agent_kinds:\n  oar: {command: oar}\n")

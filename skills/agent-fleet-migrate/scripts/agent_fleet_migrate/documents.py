@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from . import yaml_lite
 
 
@@ -22,5 +24,8 @@ def refill(mapping: dict, items: dict[str, object]) -> dict:
 
 
 def renamed(mapping: dict, old: str, new: str) -> None:
-    """Rename a key in place, keeping its position, when it is present."""
+    """Rename a key in place, keeping its position and its comments, when it is present."""
+    entry = getattr(mapping, "yaml_entries", {}).get(old)
     refill(mapping, {new if key == old else key: value for key, value in mapping.items()})
+    if entry and isinstance(mapping, yaml_lite.CommentedMap):
+        mapping.yaml_entries[new] = replace(entry, key_text=None)

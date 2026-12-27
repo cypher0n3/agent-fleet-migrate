@@ -37,7 +37,7 @@ FORMS = {
                     apart=True, event="ack"),
     "REVIEW-RETRY": Form(("captain", "wake_id"), "captain"),
     "GRANT-START": Form(("pool", "grant", "read_at"), "pool"),
-    "NOTIONAL-START": Form(("pool", "seat", "kind", "model", "effort", "read_at"), "pool"),
+    "NOTIONAL-START": Form(("pool", "seat", "tui", "model", "effort", "read_at"), "pool"),
     "BURN": Form(("pool", "model", "effort", "points_per_hour"), "pool"),
     "BUDGET-OVERRIDE": Form(("fleet", "agent", "pool"), "agent", rest="reason"),
     "OVER-ALLOCATION": Form(("fleet", "agent", "backend"), "agent"),

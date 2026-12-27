@@ -7,6 +7,11 @@ kinds:
     required:
       schema: count
       kind: filled
+    optional:
+      agents: agent_entries?
+      fleets: config_fleets
+    removed:
+      - kinds
   policy:
     optional:
       prompting: policy_prompting
@@ -184,13 +189,44 @@ rules:
     removed:
       - kind
       - migrated
+  card_refs:
+    type: list
+    items: card_ref
+  card_ref:
+    required:
+      type: card_ref_type
+      id: filled
+    removed:
+      - kind
+  card_ref_type:
+    type: string
+    one_of:
+      - card
+      - issue
+      - pull_request
+      - task
+      - url
+  config_fleets:
+    values: config_fleet?
+  config_fleet:
+    optional:
+      agents: agent_entries?
+  agent_entries:
+    values: agent_entry?
+  agent_entry:
+    optional:
+      tui: filled
+    removed:
+      - kind
   refs:
     type: list
     items: ref
   ref:
     required:
-      kind: filled
+      type: filled
       id: filled
+    removed:
+      - kind
   policy_prompting:
     removed:
       - backlog_review_seconds
@@ -468,6 +504,9 @@ rules:
       suspect_since: time
       last_check_at: time
       consecutive_failures: count
+      load: backend_load
+    removed:
+      - kinds
     when:
       status:
         reserved:
@@ -478,6 +517,11 @@ rules:
           - suspect_since
           - last_check_at
           - consecutive_failures
+  backend_load:
+    required:
+      type: filled
+    removed:
+      - kind
   backend_status:
     type: string
     one_of:
@@ -677,7 +721,7 @@ rules:
     optional:
       requester: address
       owner: address
-      blocks: refs
+      blocks: card_refs
       recorded_at: time
       revisit_at: time
       interim: interim
@@ -751,8 +795,10 @@ rules:
       when: time
   evidence_place:
     required:
-      kind: filled
+      type: filled
       ref: filled
+    removed:
+      - kind
   recorder:
     required:
       agent: address

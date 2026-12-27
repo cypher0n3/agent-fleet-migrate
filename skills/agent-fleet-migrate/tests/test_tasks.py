@@ -39,11 +39,13 @@ todos:
         status: pending
         created: '2026-05-01T12:00:00Z'
         recorded_at: '2026-05-01T12:00:00Z'
+        refs: [{kind: pr, id: '12'}]
 """, given=ACTOR)
         self.assertEqual(data["kind"], "agent-fleet-todo")
         self.assertEqual(data["meta"], {"title": "Board", "created": FIRST, "updated": MIGRATED})
-        self.assertEqual(data["config"], {"ref_kinds": ["chore"]})
+        self.assertEqual(data["config"], {"ref_types": ["chore"]})
         parent = data["todos"][0]
+        self.assertEqual(parent["subtasks"][0]["refs"], [{"type": "pr", "id": "12"}])
         self.assertEqual((parent["status"], parent["created"]), ("pending", FIRST))
         self.assertEqual(parent["status_history"], [{"status": "pending", "at": FIRST, "actor": ALICE}])
         self.assertEqual(parent["subtasks"][0]["recorded_at"], FIRST)
