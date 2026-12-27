@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
-from .evidence import SOURCES, Evidence
+from .evidence import ROLE_TYPES, SOURCES, Evidence
 from .fill import Fill
 from .formats import KIND_PREFIX, SCHEMA
 
@@ -54,6 +54,11 @@ class Settings:
     fill: Fill = field(default_factory=Fill)
     evidence: Evidence = field(default_factory=Evidence)
     config_home: Path | None = None  # holds the policies of the fleets whose policy is not among the scanned files
+
+    @property
+    def known_types(self) -> frozenset[str]:
+        """The types an agent can have: the defined ones and the built-in ones."""
+        return self.agent_types | ROLE_TYPES
 
 
 @dataclass(frozen=True)

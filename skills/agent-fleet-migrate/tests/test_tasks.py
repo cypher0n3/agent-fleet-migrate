@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from agent_fleet_migrate import yaml_lite
 from support import MigrateCase
 
 MIGRATED = "2026-06-01T08:00:00-04:00"
@@ -131,6 +132,7 @@ status_history:
             "{kind: agent, name: alice, agent_type: codex}": {**ALICE, "kind": "codex"},
             "{kind: agent, agent_type: bob}": {**ALICE, "name": "bob"},
             "{kind: agent, name: alice, agent_type: reviewer}": {**ALICE, "type": "reviewer"},
+            "{kind: agent, name: alice, agent_type: watcher}": {**ALICE, "type": "watcher"},
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -142,6 +144,19 @@ status_history:
         self.assertEqual((result.state, result.notes.agents), ("gaps", {"dana@harbor"}))
         self.assertIn(("agent-type-was-a-name", "task a: pilot"), result.notes.warnings)
         self.assertIn(b"name: dana", result.after)
+
+    def test_a_role_that_is_a_type_needs_no_answer(self) -> None:
+        self.put("fleet-config.yaml", "fleet: harbor\nagents:\n  alice: {role: Lead}\n  bob: {role: admiral}\n"
+                 "  carol: {role: watcher}\n  dana: {role: quartermaster}\n  erin: {role: captain}\n")
+        fill = self.fill({"erin@harbor": "coder"})
+        for name, expected in (("alice", "captain"), ("bob", "admiral"), ("carol", "watcher"), ("dana", None),
+                               ("erin", "coder"), ("frank", None)):
+            path = self.put("todos.yaml", self.board(f"assignee: {name}"))
+            result = next(item for item in self.scan(fill=fill) if item.path == path)
+            with self.subTest(name=name):
+                self.assertEqual(result.notes.agents, set() if expected else {f"{name}@harbor"})
+                self.assertEqual(yaml_lite.loads(result.after.decode("utf-8"))["todos"][0]["assignee"].get("type"),
+                                 expected)
 
     def test_type_outside_the_definitions(self) -> None:
         problems = self.problems("todos.yaml", self.board("assignee: alice"), agent_types=frozenset({"x"}),

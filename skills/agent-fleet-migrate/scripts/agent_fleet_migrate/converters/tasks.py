@@ -147,7 +147,7 @@ def _assignee(task: dict, job: Job, where: str) -> None:
         task["assignee"] = names.person(record["name"], job)
         return
     given, name = record.get("agent_type"), record.get("name")
-    known = given if given in job.settings.agent_types else None
+    known = given if given in job.settings.known_types else None
     if given in TUI_KINDS:
         job.notes.warn("agent-type-was-a-tui-kind", f"{where}: {given}")
     elif given is not None and known is None:

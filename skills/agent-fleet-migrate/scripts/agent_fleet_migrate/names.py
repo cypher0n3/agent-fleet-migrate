@@ -60,11 +60,12 @@ def identity(text: object, job: Job, where: str, known_type: str | None = None) 
     """Return text as an identity record; a type that nothing gives is a gap (R-FMT-032, R-FMT-034)."""
     found = address(text, job, where)
     name, _, fleet = found.partition("@")
-    kind = known_type or ("human" if name.casefold() == "operator" else job.settings.fill.agent_type(found))
+    kind = known_type or ("human" if name.casefold() == "operator" else job.settings.fill.agent_type(found)
+                          or job.settings.evidence.role_type(found))
     if kind is None:
         job.notes.agents.add(found)
         return {"name": name, "fleet": fleet}
-    if kind not in job.settings.agent_types | {"human", "lane"}:
+    if kind not in job.settings.known_types | {"human", "lane"}:
         job.notes.problem("unknown-agent-type", f"{found}: {kind}")
     return {"name": name, "fleet": fleet, "type": kind}
 

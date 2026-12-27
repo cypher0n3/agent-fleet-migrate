@@ -10,6 +10,8 @@ from pathlib import Path
 from . import times
 
 LIMIT = 3
+ROLE_TYPES = frozenset({"captain", "admiral", "watcher"})  # roles that are agent types without a definition
+_OLD_ROLES = {"lead": "captain"}
 SOURCES = ("work log", "event log", "inbox")
 _BY = re.compile(r" by (\S+)")
 _FRONT_FROM = re.compile(r"^from: *['\"]?([^'\"\n]+)", re.MULTILINE)
@@ -101,6 +103,12 @@ class Evidence:
         moment = times.parse(near)
         return sorted((item for item in self.statements if pattern.search(item.text)),
                       key=lambda item: _distance(item.at, moment))[:LIMIT]
+
+    def role_type(self, address: str) -> str | None:
+        """Return the agent type that an agent's role in the agents map is, or None for any other role."""
+        role = str(self.known(address).get("role", "")).casefold()
+        role = _OLD_ROLES.get(role, role)
+        return role if role in ROLE_TYPES else None
 
     def known(self, address: str) -> dict[str, object]:
         """Return what the agents map says about an agent."""
