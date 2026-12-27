@@ -199,7 +199,8 @@ def _pool(readings: list[Reading], job: Job) -> dict[str, object]:
 def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[str, dict]:
     """Return each pool's started notional seats, its burn check, and the burn measured for each model and effort.
 
-    The burn check is from the first running seat, and null when none runs.
+    The burn check is from the first running seat. When every seat is blocked, tracking is paused and not reset
+    (OQ-17g), so the check of the first paused seat stays.
     """
     found: dict[str, dict] = {}
 
@@ -218,9 +219,9 @@ def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[st
         del rates[:-_BURNS_KEPT]
     for name, record in found.items():
         record["seats"] = {seat: _seat(match, pools, job) for seat, match in record["seats"].items()}
-        running = [seat for address, seat in record["seats"].items() if runs[address]]
-        if running:
-            first = min(running, key=lambda seat: datetime.fromisoformat(seat["started_at"]))
+        counted = [seat for address, seat in record["seats"].items() if runs[address]] or record["seats"].values()
+        if counted:
+            first = min(counted, key=lambda seat: datetime.fromisoformat(seat["started_at"]))
             record["burn_check"] = {key: first[key] for key in ("started_at", "used", "resets")}
         job.notes.change("notional-state", name)
     return found

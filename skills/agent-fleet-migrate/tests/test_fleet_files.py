@@ -213,14 +213,14 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         self.log("2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1")
         self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "task_status")], STATUSES)
 
-    def test_paused_notional_work_keeps_its_record(self) -> None:
+    def test_paused_notional_work_keeps_its_record_and_its_burn_check(self) -> None:
         self.put(POLICY, f"captains: [{{name: alice, work_area: '{self.root}'}}]\nbudget: {{pools: [{{name: p}}]}}\n")
         self.log(*(f"2026-05-01T1{hour} NOTIONAL-START p s{hour} claude big high 2026-05-01T1{hour}:00:00Z used={hour}"
                    for hour in range(3)))
         path = self.put(STATE, "captains: {}\n")
         fill = self.fill({}, {str(path): {"*": {**STOPPED, "resets": NOON}}})
         for statuses, seats, first in ((("blocked", "in_review", "in_progress"), ["s0", "s1", "s2"], 1),
-                                       (("done", "blocked", "blocked"), ["s1", "s2"], None),
+                                       (("done", "blocked", "blocked"), ["s1", "s2"], 1),
                                        (("done", "pending", "done"), [], None)):
             self.put("agents/_data/todos.yaml", "todos:\n" + "".join(
                 f"  - {{id: t{number}, status: {status}, tags: [notional], assignee: s{number}}}\n"
