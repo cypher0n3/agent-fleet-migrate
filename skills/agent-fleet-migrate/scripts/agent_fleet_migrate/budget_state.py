@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -38,6 +38,7 @@ class Reading:
     resets: datetime = datetime.min
     drift: str = "none"
     early_reset: bool = False
+    window: tuple[datetime, datetime] = (datetime.min, datetime.min)  # the start and reset in force
 
     @property
     def pending(self) -> bool:
@@ -57,7 +58,8 @@ class Reading:
             free["applicable"] = self.fields["applicable"] == "true"
         if "free_expires" in self.fields:
             free["free_expires"] = times.convert(self.fields["free_expires"], job, "free_expires")
-        return {**head, "used": number(self.fields["used"]), "start": times.written(self.start, job),
+        return {**head, "type": self.fields.get("kind", "used_percent"), "used": number(self.fields["used"]),
+                "start": times.written(self.start, job),
                 "resets": times.written(self.resets, job), "drift": self.drift, "early_reset": self.early_reset, **free}
 
 
@@ -70,18 +72,27 @@ class _Windows:
     good: Reading | None = None
 
     def place(self, reading: Reading) -> None:
-        """Set a readable reading's drift and early reset, and take it in."""
+        """Set a readable reading's drift, early reset, and window in force, and take it in."""
         length = timedelta(hours=self.hours) if self.hours else reading.resets - reading.start
         slack = min(timedelta(hours=1), length / 10)
         before = self.settled
         reading.early_reset = bool(before and reading.start - before.start > slack
                                    and before.resets - reading.at > slack)
         if reading.pending:
+            reading.window = (reading.at, reading.resets)
             return
+        reading.window = (reading.start, reading.resets)
         if abs(reading.resets - reading.start - length) > slack:
             reading.drift = "mismatch"
         elif self.good and abs(reading.start - self.good.start) <= slack < abs(reading.resets - self.good.resets):
             reading.drift = "moved"
+        elif self.good and max(abs(reading.start - self.good.start), abs(reading.resets - self.good.resets)) <= slack:
+            reading.window = (self.good.start, self.good.resets)
+        if reading.drift != "none":
+            if self.good and self.good.resets > reading.at:
+                reading.window = (self.good.start, self.good.resets)
+            else:
+                reading.window = (reading.resets - length, reading.resets)
         elif self.good is None or abs(reading.start - self.good.start) > slack:
             self.good = reading  # the first of a window stays, so small shifts cannot add up
         self.settled = reading
@@ -96,7 +107,7 @@ class Pools:
     @classmethod
     def read(cls, lines: list[Line], job: Job) -> Pools:
         """Return the readings that a log's meter lines hold."""
-        found = cls()
+        found = cls(hours=job.settings.evidence.window_hours)
         windows: dict[str, _Windows] = {}
         for match in _matches(_METER, lines):
             pool, at = match["pool"], times.parse(match["read_at"])
@@ -104,9 +115,25 @@ class Pools:
             reading = Reading(at, match["error"], bool(match["dry"]), fields)
             if not reading.error:
                 reading.start, reading.resets = (times.parse(fields[key]) for key in ("start", "resets"))
-                windows.setdefault(pool, _Windows(job.settings.evidence.window_hours.get(pool))).place(reading)
+                windows.setdefault(pool, _Windows(found.hours.get(pool))).place(reading)
             found.readings.setdefault(pool, []).append(reading)
         return found
+
+    hours: dict[str, float] = field(default_factory=dict)
+
+    def until(self, pool: str, moment: datetime) -> list[Reading]:
+        """Return a pool's readable readings up to a moment."""
+        return [reading for reading in self.readings.get(pool, []) if not reading.error and reading.at <= moment]
+
+    def at(self, pool: str, moment: datetime) -> Reading | None:
+        """Return the readable reading in force at a moment; the log holds a reading only when its value changed."""
+        before = self.until(pool, moment)
+        if not before or before[-1].at == moment:
+            return before[-1] if before else None
+        windows, again = _Windows(self.hours.get(pool)), replace(before[-1], at=moment, drift="none")
+        for reading in [*(replace(item, drift="none") for item in before), again]:
+            windows.place(reading)
+        return again
 
     def state(self, job: Job) -> dict[str, dict]:
         """Return the state's readings map."""

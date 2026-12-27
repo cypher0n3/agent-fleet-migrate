@@ -267,6 +267,7 @@ rules:
       result: reading_result
       dry_run: flag
     optional:
+      type: reading_type
       used: number
       start: time
       resets: time
@@ -279,6 +280,7 @@ rules:
     when:
       result:
         ok:
+          - type
           - used
           - start
           - resets
@@ -286,6 +288,12 @@ rules:
           - early_reset
         unreadable:
           - error
+  reading_type:
+    type: string
+    one_of:
+      - used_percent
+      - used_amount
+      - balance_amount
   reading_result:
     type: string
     one_of:
@@ -488,11 +496,12 @@ rules:
       read_at: time
       window: budget_window
   budget_window:
-    optional:
+    required:
       start: time
       resets: time
       read_at: time
       drift: budget_drift
+      early_reset: flag
   budget_drift:
     type: string
     one_of:

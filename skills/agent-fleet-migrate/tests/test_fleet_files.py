@@ -113,7 +113,7 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
                  f"2026-05-31T02 METER q 2026-05-31T02:00:00Z ok used=4 {window}",
                  f"2026-05-31T03 METER q 2026-05-31T03:00:00Z ok used=4 {moved}",
                  "2026-05-31T04 METER q 2026-05-31T04:00:00Z ok used=1 "
-                 "start=2026-05-31T03:30:00Z resets=2026-06-01T05:30:00Z",
+                 "start=2026-05-31T03:30:00Z resets=2026-06-01T05:30:00Z kind=balance_amount",
                  "2026-05-31T02 METER r 2026-05-31T02:00:00Z unreadable: no output")
         found = {result.path.name: result for result in self.scan(
             fill=self.fill({}, {str(self.put(STATE, "captains: {}\n")): {"*": STOPPED}}))}["state.yaml"]
@@ -133,6 +133,7 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
                          {"used": 6.5, "free_resets": 1, "applicable": False, "free_expires": NOON})
         self.assertEqual((data["q"]["latest"]["drift"], data["q"]["latest"]["early_reset"]), ("none", True))
         self.assertEqual(data["q"]["last_no_drift"]["used"], 1)
+        self.assertEqual([data[name]["latest_ok"]["type"] for name in ("p", "q")], ["used_percent", "balance_amount"])
         self.assertIsNone(data["r"]["latest_ok"])
 
     def test_a_moved_window(self) -> None:
@@ -227,31 +228,44 @@ class BudgetWatchTest(MigrateCase):
         self.assertIsNone(data["pools"]["q"]["last_window"])
 
     def test_file(self) -> None:
-        alert = ("day: '2026-05-01', kind: STOP, pool: p, scope: '', line: 1, values: {}, text: x, "
+        window = f"start={WINDOW.replace('|', ' resets=')}"
+        longer = "start=2026-05-01T12:00:00Z resets=2026-05-08T14:00:00Z"
+        self.put("fleet-monitor/harbor/event_log.yaml", yaml_lite.dumps([
+            f"2026-05-01T12:30:00Z METER p 2026-05-01T12:30:00Z ok used=1 {window}",
+            "2026-05-01T12:30:09Z STOP p used=1 prompted=alice",
+            f"2026-05-01T13:00:00Z METER p 2026-05-01T13:00:00Z ok used=2 {longer}",
+            "2026-05-01T13:00:02Z WINDOW-DRIFT p moved prompted=alice",
+            "2026-05-01T14:00:00Z AMOUNT p 80 prompted=alice"]))
+        alert = ("day: '2026-05-01', pool: p, scope: '', line: 1, values: {}, "
                  "outcomes: {alice: delivered, bob: error-12, operator: 'error: gone'}, complete: false, logged: true, "
                  "inbox: false")
         done, unsent = alert.replace("complete: false", "complete: true"), alert.replace("alice: delivered, ", "")
         data, _ = self.convert("quartermaster/budget-watch.yaml", f"""pools:
   p:
-    last_sample: {{used: 1, read_at: '2026-05-01T12:00:00Z', window: '{WINDOW}'}}
+    last_sample: {{used: 1, read_at: '2026-05-01T12:45:00Z', window: '{WINDOW}'}}
     book:
-      a: {{window: '{WINDOW}', recipients: [alice, bob, carol], workers: [bob], {alert}}}
-      b: {{window: '{WINDOW}|2026-05-02T12:00:00Z', recipients: [], {done}}}
-      c: {{window: '2026-05-01T12:00:00Z', recipients: [], {unsent}}}
-      d: {{window: 'moved|{WINDOW}', recipients: [], {alert}}}
-      e: {{window: 'length|{WINDOW}', recipients: [], {alert}}}
+      a: {{window: '{WINDOW}', recipients: [alice, bob, carol], workers: [bob], kind: STOP,
+        text: "STOP p used=1 prompted=alice\\nMore", {alert}}}
+      b: {{window: '{WINDOW}|2026-05-01T12:30:00Z', recipients: [], kind: JUMP, text: x, {done}}}
+      c: {{window: '2026-05-01T12:40:00Z', recipients: [], kind: METER-DOWN, text: x, {unsent}}}
+      d: {{window: 'moved|{WINDOW.replace("08T12", "08T14")}', recipients: [], kind: WINDOW-DRIFT,
+        text: WINDOW-DRIFT p moved prompted=alice, {alert}}}
     amount_markers:
       'STOP|{WINDOW}||None': {{day: '2026-05-01', window: '{WINDOW}'}}
       'AMOUNT|{WINDOW}|big|80.0': {{day: '2026-05-01', window: '{WINDOW}'}}
   q: {{}}
-""")
+""".replace(",\n        ", ", "))
         pool = data["pools"]["p"]
-        window = {"start": NOON, "resets": "2026-05-08T08:00:00-04:00"}
-        self.assertEqual(pool["last_sample"], {"used": 1, "read_at": NOON, "window": window})
-        marker = {"day": "2026-05-01", "window": window, "alert_window": window}
-        self.assertEqual(pool["amount_markers"], [{"type": "STOP", "scope": "", "line": None, **marker},
-                                                  {"type": "AMOUNT", "scope": "big", "line": 80.0, **marker}])
-        first, second, third, fourth, fifth = pool["book"].values()
+        steady = {"start": NOON, "resets": "2026-05-08T08:00:00-04:00", "read_at": "2026-05-01T08:30:00-04:00",
+                  "drift": "none", "early_reset": False}
+        sampled = "2026-05-01T08:45:00-04:00"
+        self.assertEqual(pool["last_sample"], {"used": 1, "read_at": sampled, "window": {**steady, "read_at": sampled}})
+        moved = {**steady, "read_at": "2026-05-01T10:00:00-04:00", "drift": "moved"}
+        self.assertEqual(pool["amount_markers"], [
+            {"type": "STOP", "scope": "", "line": None, "day": "2026-05-01", "window": steady, "alert_window": steady},
+            {"type": "AMOUNT", "scope": "big", "line": 80.0, "day": "2026-05-01", "window": moved,
+             "alert_window": moved}])
+        first, second, third, fourth = pool["book"].values()
         self.assertEqual(first["recipients"], [
             {"recipient": "alice@harbor", "outcome": "delivered", "exit_code": None},
             {"recipient": "bob@harbor", "outcome": "error", "exit_code": 12},
@@ -259,13 +273,56 @@ class BudgetWatchTest(MigrateCase):
             {"recipient": "operator@harbor", "outcome": "error", "exit_code": None}])
         self.assertEqual((first["state"], first["steps_done"], first["workers"]),
                          ("partly_delivered", ["logged"], [{"recipient": "bob@harbor"}]))
-        self.assertEqual((second["state"], second["window"]),
-                         ("delivered", {**window, "read_at": "2026-05-02T08:00:00-04:00"}))
+        self.assertEqual((first["window"], second["state"], second["window"]), (steady, "delivered", steady))
         self.assertEqual((third["state"], third["window"]),
-                         ("pending", {"read_at": NOON}))
-        self.assertEqual([alert["window"] for alert in (fourth, fifth)],
-                         [{**window, "drift": "moved"}, {**window, "drift": "mismatch"}])
+                         ("pending", {**steady, "read_at": "2026-05-01T08:40:00-04:00"}))
+        self.assertEqual(fourth["window"], {**steady, "resets": "2026-05-08T10:00:00-04:00", "drift": "moved",
+                                            "read_at": "2026-05-01T09:00:00-04:00"})
         self.assertFalse({"complete", "logged", "inbox", "outcomes"} & first.keys())
+
+    def test_window_of_another_length_than_the_policy_says(self) -> None:
+        self.put("config/agent-fleet/fleets/harbor/policy.yaml", "budget: {pools: [{name: p, window_hours: 24}]}\n")
+        self.put("fleet-monitor/harbor/event_log.yaml", yaml_lite.dumps([
+            "2026-05-01T12:00:00Z METER p 2026-05-01T12:00:00Z ok used=1 "
+            "start=2026-04-29T12:00:00Z resets=2026-05-02T12:00:00Z"]))
+        path = self.put("quartermaster/budget-watch.yaml", f"""pools:
+  p: {{last_sample: {{used: 1, read_at: '2026-05-01T12:00:00Z', window: '{WINDOW.replace("08", "02")}'}}}}
+""")
+        after = next(result for result in self.scan() if result.path == path).after
+        self.assertEqual(yaml_lite.loads(after.decode("utf-8"))["pools"]["p"]["last_sample"]["window"], {
+            "start": NOON, "resets": "2026-05-02T08:00:00-04:00", "read_at": NOON, "drift": "mismatch",
+            "early_reset": False})
+
+    def test_window_that_no_reading_explains_is_a_gap(self) -> None:
+        self.put("fleet-monitor/harbor/event_log.yaml", yaml_lite.dumps([
+            f"2026-05-01T12:30:00Z METER p 2026-05-01T12:30:00Z ok used=1 start={WINDOW.replace('|', ' resets=')}"]))
+        alert = ("day: '2026-05-01', pool: p, scope: '', line: 1, values: {}, recipients: [], outcomes: {}, "
+                 "complete: false, logged: false, inbox: false, text: x")
+        text = f"""pools:
+  p:
+    last_sample: {{used: 1, read_at: '2026-05-01T12:45:00Z', window: '2026-05-01T00:00:00Z|2026-05-02T00:00:00Z'}}
+    book:
+      a: {{kind: STOP, window: '{WINDOW}', {alert}}}
+      b: {{kind: WINDOW-DRIFT, window: 'length|{WINDOW}', {alert}}}
+  q:
+    book:
+      a: {{kind: METER-DOWN, window: '2026-05-01T12:00:00Z', {alert}}}
+"""
+        read = "2026-05-01T08:30:00-04:00"
+        sides = {("pool q alert a", f"window.{key}"): [] for key in ("start", "resets", "drift", "early_reset")}
+        name = "quartermaster/budget-watch.yaml"
+        self.assertEqual(self.gaps(name, text), {
+            ("pool p", "window.drift"): [], ("pool p", "window.early_reset"): [],
+            ("pool p alert a", "window.read_at"): [read], ("pool p alert a", "window.drift"): [],
+            ("pool p alert a", "window.early_reset"): [], ("pool p alert b", "window.read_at"): [read],
+            ("pool p alert b", "window.early_reset"): [], **sides})
+        data, _ = self.convert(name, text, given={"window.read_at": read, "window.start": NOON, "window.resets": NOON,
+                                                  "window.drift": "moved", "window.early_reset": "true"})
+        book = data["pools"]["p"]["book"]
+        self.assertEqual((book["a"]["window"]["drift"], book["a"]["window"]["early_reset"]), ("none", False))
+        self.assertEqual((book["b"]["window"]["drift"], book["b"]["window"]["early_reset"]), ("mismatch", False))
+        self.assertEqual(data["pools"]["q"]["book"]["a"]["window"], {
+            "start": NOON, "resets": NOON, "read_at": NOON, "drift": "moved", "early_reset": True})
 
 
 class HostFilesTest(MigrateCase):

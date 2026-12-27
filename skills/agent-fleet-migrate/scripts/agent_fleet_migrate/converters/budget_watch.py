@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .. import budget_state, documents, names, old_log, times, yaml_lite
 from ..model import Job, Output, header
+from ..watch_windows import Windows
 
 KIND = "budget-watch"
 # Old drift states and their new names; a length that differs from the expected one is a mismatch.
@@ -29,19 +30,22 @@ def convert(job: Job) -> Output:
     """Return the new budget watch file."""
     data = job.source.data
     folders = job.source.path.parent.parent.glob("fleet-monitor/*")
-    ended = budget_state.last_windows(sorted((line for folder in folders for line in old_log.read(folder, job)),
-                                             key=lambda line: line.at), job)
+    lines = sorted((line for folder in folders for line in old_log.read(folder, job)), key=lambda line: line.at)
+    ended, windows = budget_state.last_windows(lines, job), Windows(lines, job)
     for name, pool in data["pools"].items():
         where = f"pool {name}"
         sample = pool.get("last_sample")
         if sample:
             times.convert_field(sample, "read_at", job, where)
-            sample["window"] = _window(sample["window"], job, where)
+            window = {**_window(sample["window"], job, where), "read_at": sample["read_at"]}
+            sample["window"] = windows.complete(window, name, where)
         pool["last_window"] = ended.get(name)
-        for alert in pool.get("book", {}).values():
+        for key, alert in pool.get("book", {}).items():
+            at = windows.judged(alert["kind"], name, alert["day"], alert["text"].partition("\n")[0])
             _alert(alert, job, where)
+            alert["window"] = windows.complete(alert["window"], name, f"{where} alert {key}", at)
         if "amount_markers" in pool:
-            pool["amount_markers"] = [_marker(key, marker, job, where)
+            pool["amount_markers"] = [_marker(key, marker, windows, name)
                                       for key, marker in pool["amount_markers"].items()]
     return Output(yaml_lite.dumps(documents.with_first(data, header(KIND))), job.source.path)
 
@@ -58,13 +62,16 @@ def _window(text: str, job: Job, where: str) -> dict[str, object]:
     return {"start": start, "resets": resets, **({"read_at": read[0]} if read else {}), **drift}
 
 
-def _marker(key: str, marker: dict, job: Job, where: str) -> dict[str, object]:
+def _marker(key: str, marker: dict, windows: Windows, pool: str) -> dict[str, object]:
     """Return a sent-once marker as a record, with the fields that its old key joined: kind, window, scope, line."""
     kind, _, rest = key.partition("|")
     window, scope, line = rest.rsplit("|", 2)
+    where, at = f"pool {pool} marker {key}", windows.judged(kind, pool, marker["day"])
+    job = windows.job
     job.notes.change("marker-record")
     return {"type": kind, "scope": scope, "line": None if line == "None" else float(line), "day": marker["day"],
-            "window": _window(marker["window"], job, where), "alert_window": _window(window, job, where)}
+            **{name: windows.complete(_window(text, job, where), pool, where, at)
+               for name, text in (("window", marker["window"]), ("alert_window", window))}}
 
 
 def _alert(alert: dict, job: Job, where: str) -> None:
