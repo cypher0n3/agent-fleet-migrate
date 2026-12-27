@@ -10,6 +10,7 @@ from support import FLEET, MigrateCase
 STATE = "fleet-monitor/harbor/state.yaml"
 WINDOW = "2026-05-01T12:00:00Z|2026-05-08T12:00:00Z"
 NOON = "2026-05-01T08:00:00-04:00"
+STOPPED = {"daemon.since": NOON, "heartbeat.at": NOON, "heartbeat.next_tick_due": NOON}
 OLD_FOLDER = "config/fleet-monitor/harbor"
 NEW_FOLDER = "config/agent-fleet/fleets/harbor"
 
@@ -27,7 +28,7 @@ captains:
     agents:
       bob: {pane: 'w1:p2', kind: codex, hash: ab, since: 1777636800.5}
     misses: {carol: 2}
-""")
+""", given=STOPPED)
         self.assertEqual(data["heartbeat"], {"at": NOON, "next_tick_due": "2026-05-01T08:01:00-04:00"})
         self.assertEqual(data["daemon"]["state"], "stopped")
         seats = data["seats"]
@@ -51,16 +52,16 @@ captains:
 - 2026-05-01T12:00:00Z GRANT-REMOVE c by operator
 - 2026-05-01T12:00:00Z GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator carried-from x
 """)
-        data, _ = self.convert(STATE, "captains: {}\n")
+        data, _ = self.convert(STATE, "captains: {}\n", given=STOPPED)
         self.assertEqual({name: grant["status"] for name, grant in data["grants"].items()},
                          {"a": "started", "b": "expired", "c": "revoked", "d": "granted"})
-        self.assertEqual(data["heartbeat"], {})
+        self.assertEqual(set(self.gaps(STATE, "captains: {}\n")), {("monitor", name) for name in STOPPED})
         self.put("fleet-monitor/harbor/event_log.yaml", "schema: 1\nkind: agent-fleet-event-log\nevents: []\n")
         self.assertEqual(self.problems(STATE, "captains: {}\n")[0][0], "event-log-already-converted")
 
     def test_empty_event_log(self) -> None:
         self.put("fleet-monitor/harbor/event_log.yaml", "")
-        self.assertEqual(self.convert(STATE, "captains: {}\n")[0]["grants"], {})
+        self.assertEqual(self.convert(STATE, "captains: {}\n", given=STOPPED)[0]["grants"], {})
 
 
 class BudgetWatchTest(MigrateCase):
@@ -86,31 +87,82 @@ class BudgetWatchTest(MigrateCase):
         window = {"start": NOON, "resets": "2026-05-08T08:00:00-04:00"}
         self.assertEqual(pool["last_sample"], {"used": 1, "read_at": NOON, "window": window})
         marker = {"day": "2026-05-01", "window": window, "alert_window": window}
-        self.assertEqual(pool["amount_markers"], [{"kind": "STOP", "scope": "", "line": None, **marker},
-                                                  {"kind": "AMOUNT", "scope": "big", "line": 80.0, **marker}])
+        self.assertEqual(pool["amount_markers"], [{"type": "STOP", "scope": "", "line": None, **marker},
+                                                  {"type": "AMOUNT", "scope": "big", "line": 80.0, **marker}])
         first, second, third, fourth = pool["book"].values()
         self.assertEqual(first["recipients"], [
-            {"name": "alice@harbor", "outcome": "delivered", "exit_code": None},
-            {"name": "bob@harbor", "outcome": "error", "exit_code": 12},
-            {"name": "carol@harbor", "outcome": None, "exit_code": None},
-            {"name": "operator@harbor", "outcome": "error", "exit_code": None}])
+            {"recipient": "alice@harbor", "outcome": "delivered", "exit_code": None},
+            {"recipient": "bob@harbor", "outcome": "error", "exit_code": 12},
+            {"recipient": "carol@harbor", "outcome": None, "exit_code": None},
+            {"recipient": "operator@harbor", "outcome": "error", "exit_code": None}])
         self.assertEqual((first["state"], first["steps_done"], first["workers"]),
-                         ("partly_delivered", ["logged"], ["bob@harbor"]))
+                         ("partly_delivered", ["logged"], [{"recipient": "bob@harbor"}]))
         self.assertEqual((second["state"], second["window"]),
                          ("delivered", {**window, "read_at": "2026-05-02T08:00:00-04:00"}))
         self.assertEqual((third["state"], third["window"]),
-                         ("pending", {"start": None, "resets": None, "read_at": NOON}))
+                         ("pending", {"read_at": NOON}))
         self.assertEqual(fourth["window"], {**window, "drift": 3.5})
         self.assertFalse({"complete", "logged", "inbox", "outcomes"} & first.keys())
+
+
+class HostFilesTest(MigrateCase):
+    def test_budget_records(self) -> None:
+        scope = "scope: {}, source: {text: x, date: '2026-05-01'}"
+        data, _ = self.convert("quartermaster/budget-records.yaml", f"""records:
+  - {{id: p-day-target-20260501T120000Z, pool: p, kind: day-target, value: 4.5, day: '2026-05-01', {scope},
+      set_by: {{role: admiral, name: alice, pane: 'w1:p1'}}, set_at: '2026-05-01T12:00:00Z', due: start+24h}}
+  - {{id: p-day-target-20260501T120000Z-2, pool: p, kind: day-target, value: 5.5, day: '2026-05-01', {scope},
+      set_by: {{role: operator, name: operator, pane: outside herdr}}, set_at: '2026-05-01T12:00:00Z',
+      until: '2026-05-01T12:00:00Z', due: '2026-05-01T12:00:00Z', supersedes: p-day-target-20260501T120000Z}}
+  - {{id: own, pool: p, kind: hold, {scope}, set_by: {{role: admiral, name: alice, pane: 'w1:p1'}},
+      set_at: '2026-05-01T12:00:00Z'}}
+""".replace(",\n      ", ", "))
+        first, second, third = data["records"]
+        self.assertEqual((first["id"], first["type"], first["set_by"], first["due"]), (
+            "p-day_target-20260501T080000-0400", "day_target",
+            {"address": "alice@harbor", "role": "admiral", "pane": "w1:p1"}, "start+24h"))
+        self.assertEqual((second["supersedes"], second["set_by"]["pane"], second["until"], second["due"]),
+                         (first["id"], None, NOON, NOON))
+        self.assertEqual(third["id"], "own")
+
+    def test_seat_lists(self) -> None:
+        seat = "seats:\n" \
+               "  - {fleet: harbor, agent: bob, backend: b, pane: 'w1:p2', started_at: '2026-05-01T12:00:00Z'}\n"
+        for name, key in (("backend-seats", "seats"), ("temp-agents", "agents")):
+            with self.subTest(name=name):
+                data, _ = self.convert(f"quartermaster/{name}.yaml", seat)
+                self.assertEqual((data["kind"], data[key][0]["started_at"]), (f"agent-fleet-{name}", NOON))
+
+    def test_hang_watch(self) -> None:
+        text = "alice:\n  - bob\n  - w1:p9\n  - {name: carol}\ncarol: []\n"
+        data, _ = self.convert("fleets/harbor/hang_watch.yaml", text)
+        self.assertEqual(data["captains"], {
+            "alice": [{"name": "bob"}, {"pane": "w1:p9"}, {"name": "carol"}], "carol": []})
+
+    def test_check_in_result_is_left_for_the_next_check_in(self) -> None:
+        result = self.scan(self.put("quartermaster/pace.yaml", "generated_at: '2026-05-01T12:00:00Z'\n"))[0]
+        self.assertEqual((result.state, list(result.notes.warnings)), ("unused", [("next-check-in-replaces-it", "")]))
+        text = f"schema: 1\nkind: agent-fleet-pace\ngenerated_at: {NOON}\n"
+        result = self.scan(self.put("quartermaster/pace.yaml", text))[0]
+        self.assertEqual(result.state, "current")
 
 
 class RegistryAndPolicyTest(MigrateCase):
     def test_registry(self) -> None:
         entry = "  - {{name: {}, status: {}}}\n"
         text = "backends:\n" + entry.format("a", "available") + entry.format("b", "reserved")
-        data, result = self.convert("backends.yaml", text)
+        self.assertEqual(set(self.gaps("backends.yaml", text)), {
+            ("backend a", "set_by"), ("backend a", "set_at"), ("backend b", "set_by"), ("backend b", "set_at"),
+            ("backend b", "reserved_for")})
+        away = "backends:\n  - {name: a, status: away, away_until: '2026-05-01T08:00:00-04:00'}\n"
+        self.assertEqual(set(self.gaps("backends.yaml", away)), {("backend a", "set_by"), ("backend a", "set_at")})
+        given = {"set_by": "operator", "set_at": NOON, "reserved_for": "reef"}
+        data, _ = self.convert("backends.yaml", text, given=given)
         self.assertEqual(data["kind"], "agent-fleet-backend-registry")
-        self.assertEqual(dict(result.notes.warnings), {("field-needed", "backend b: reserved_for"): 1})
+        self.assertEqual(data["backends"][1], {"name": "b", "status": "reserved", "reserved_for": "reef",
+                                               "set_by": "operator@harbor", "set_at": NOON})
+        text = f"backends:\n  - {{name: a, status: available, set_by: operator@harbor, set_at: '{NOON}'}}\n"
+        self.assertEqual(self.convert("backends.yaml", text)[0]["backends"][0]["set_at"], NOON)
         self.assertEqual(self.problems("backends.yaml", "backends:\n" + entry.format("c", "odd")),
                          [("unknown-status", "backend c: odd")])
 
@@ -158,7 +210,9 @@ class ConfigurationTest(MigrateCase):
         kinds = self.put("agent-kinds.yaml", "agent_kinds:\n  oar: {command: oar}\n")
         config = self.put("agents/fleet-config.yaml", "fleet: harbor\nkinds:\n  sail: {command: sail}\n")
         backups = self.root / "backups"
-        status, report, _ = self.run_cli("apply", "--force", "--backup-dir", backups, self.root)
+        self.assertIn("is inside", self.run_cli("apply", "--force", "--backup-dir", backups, self.root)[2])
+        self.assertFalse(backups.exists())
+        status, report, _ = self.run_cli("apply", "--force", "--backup-dir", backups, config)
         self.assertEqual((status, report["summary"]), (0, {"files": 1, "converted": 1}))
         self.assertFalse(kinds.exists())
         self.assertIn("oar: {command: oar}", next(backups.rglob("agent-kinds.yaml")).read_text().replace("\n    ", " "))
@@ -179,6 +233,7 @@ class OldFolderTest(MigrateCase):
         self.job = self.put(f"{OLD_FOLDER}/launchd/fleet-monitor.harbor.plist",
                             f"<string>{self.old}/policy.yaml</string>")
         self.put(f"{OLD_FOLDER}/hang_watch.yaml", "alice: [bob]\n")
+        self.put(f"{OLD_FOLDER}/notes.txt", "kept\n")
 
     def apply(self, *switches: str) -> tuple[int, dict | None, str]:
         return self.run_cli("apply", "--force", *switches, "--fleet", FLEET, "--backup-dir", self.root / "backups",
@@ -190,10 +245,10 @@ class OldFolderTest(MigrateCase):
         self.assertIn("--jobs-unloaded", error)
         self.assertTrue(self.job.exists())
         status, report, _ = self.apply("--jobs-unloaded")
-        self.assertEqual((status, report["summary"]), (0, {"files": 3, "converted": 3}))
+        self.assertEqual((status, report["summary"]), (0, {"files": 4, "converted": 4}))
         self.assertFalse(self.old.parent.exists())
         self.assertIn("captains: []", (self.new / "policy.yaml").read_text())
-        self.assertEqual((self.new / "hang_watch.yaml").read_text(), "alice: [bob]\n")
+        self.assertIn("kind: agent-fleet-hang-watch", (self.new / "hang_watch.yaml").read_text())
         self.assertEqual((self.new / "launchd" / self.job.name).read_text(), f"<string>{self.new}/policy.yaml</string>")
         moved = {Path(item["path"]).name: item for item in report["files"]}
         self.assertEqual(moved["policy.yaml"]["new_path"], str(self.new / "policy.yaml"))
@@ -213,5 +268,5 @@ class OldFolderTest(MigrateCase):
     def test_old_folder_beside_a_new_one_is_left(self) -> None:
         self.new.mkdir(parents=True)
         status, report, _ = self.apply()
-        self.assertEqual((status, report["summary"]), (0, {"files": 3, "unused": 3}))
+        self.assertEqual((status, report["summary"]), (0, {"files": 4, "unused": 4}))
         self.assertTrue(self.job.exists())

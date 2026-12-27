@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from .. import names, times
+from .. import evidence, names, times
 from ..model import Job, Output, header
 
 KIND = "saved-message"
@@ -49,8 +49,8 @@ def convert(job: Job) -> Output:
         **({"from_pane": data["sender_pane"]} if data.get("sender_pane") else {}), "text": data["text"],
         "digest": hashlib.sha256(data["text"].encode("utf-8")).hexdigest(), "created_at": created,
         "expires_at": times.convert(data["expires"], job, "expires"), "claimed_at": _time(data, "claimed_at", job),
-        "sent_at": _time(data, "delivered_at", job), "attempts": data["attempts"], "last_refusal": _refusal(data),
-        **reasons, "reported_at": _time(data, "dead_at", job) if data.get("reported") else None, "tier": 1}
+        "sent_at": _time(data, "delivered_at", job), "attempts": data["attempts"], "last_refusal": _refusal(data, job),
+        **reasons, "reported_at": _reported(data, job), "tier": 1}
     job.notes.change("saved-message-record")
     text = json.dumps(record, ensure_ascii=False) + "\n"
     return Output(text, _pane_folder(path) / f"{new_id}.ndjson")
@@ -78,11 +78,19 @@ def _state(path: Path, data: dict, job: Job) -> tuple[str, dict[str, str]]:
     return "dead_unsent", {"dead_reason": reason}
 
 
-def _refusal(data: dict) -> dict[str, object] | None:
-    """Return the last refusal, marked as migrated because the old record held no time for it."""
+def _reported(data: dict, job: Job) -> str | None:
+    """Return when a dead message was reported; the old record says only that it was."""
+    if not data.get("reported"):
+        return None
+    return times.missing(job, "message", "reported_at", evidence.given(data.get("dead_at"), "dead_at"))
+
+
+def _refusal(data: dict, job: Job) -> dict[str, object] | None:
+    """Return the last refusal; the old record held no time for it."""
     old = data.get("last_refusal")
     if not old:
         return None
+    at = times.missing(job, "message", "last_refusal.at", [
+        *evidence.given(data.get("dead_at"), "dead_at"), *evidence.given(data["created"], "created")])
     status = (data.get("status_at_refusal") or {}).get("agent_status")
-    return {"at": None, "status": status, "reason": old["reason"], "detail": old.get("detail", ""),
-            "migrated": True}
+    return {"at": at, "status": status, "reason": old["reason"], "detail": old.get("detail", "")}

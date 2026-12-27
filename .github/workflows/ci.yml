@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  python:
+  ci:
     name: Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
@@ -24,15 +24,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: extractions/setup-just@v4
-      - run: just venv lint-python lint-yaml test
-
-  markdown:
-    name: Markdown
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@v4
-      - run: npm install --global markdownlint-cli2
-      - run: just install-markdownlint lint-md
+      - run: just setup
+      - run: just ci

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import documents, names, times, yaml_lite
+from .. import documents, evidence, names, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "todo"
-NOT_RECORDED = "Not recorded before migration."
 # TUI kinds that old files sometimes hold where an agent type belongs.
 TUI_KINDS = frozenset({"claude", "codex", "cursor", "gemini", "grok", "opencode", "pi", "xorc"})
+
+# The field that a status requires.
+_REQUIRED = {"blocked": "blocked_reason", "cancelled": "reason", "superseded": "superseded_by",
+             "duplicate": "duplicate_of"}
 
 
 def claims(path: Path) -> bool:
@@ -28,7 +31,9 @@ def convert(job: Job) -> Output:
     data = job.source.data
     meta = data.get("meta") or {}
     times.convert_field(meta, "created", job, "meta")
-    documents.refill(meta, {**meta, "created": meta.get("created", times.modified(job)), "updated": times.now(job)})
+    if "created" not in meta:
+        meta["created"] = times.missing(job, "meta", "created", times.file_time(job))
+    documents.refill(meta, {**meta, "updated": times.now(job)})
     for task in data["todos"]:
         _task(task, job)
     return Output(yaml_lite.dumps(documents.with_first(data, {**header(KIND), "meta": meta})), job.source.path)
@@ -49,29 +54,46 @@ def _task(task: dict, job: Job) -> None:
 
 def _history(task: dict, job: Job, where: str) -> None:
     """Complete the history from the creation and completion times, ending at the current status (R-STATE-010)."""
-    past = task.pop("status_history", [])
-    for entry in past:
+    history = [dict(entry) for entry in task.pop("status_history", [])]
+    for entry in history:
         for key in ("at", "recorded_at"):
             times.convert_field(entry, key, job, f"{where} status_history")
-    history = sorted((dict(entry) for entry in past), key=lambda entry: times.parse(entry["at"]) or job.settings.now)
-    if "created" in task and (not history or history[0]["status"] != "pending"):
-        history.insert(0, {"status": "pending", "at": task["created"]})
     completed = task.pop("completed", None)
-    status = task["status"]
-    if not history or history[-1]["status"] != status:
-        history.append({"status": status, **_changed(completed if status == "done" else None, job, where)})
     if completed is not None:
-        job.notes.change("field-removed", "completed")
-    task["status_history"] = history
+        finished = {"status": "done", "at": times.convert(completed, job, f"{where}.completed")}
+        if not any(entry["status"] == "done" and entry["at"] == finished["at"] for entry in history):
+            history.append(finished)
+        job.notes.change("completed-to-history")
+    history.sort(key=lambda entry: times.parse(entry["at"]) or job.settings.now)
+    if not history or history[0]["status"] != "pending":
+        history.insert(0, {"status": "pending", "at": _created(task, job, where)})
+    if history[-1]["status"] != task["status"]:
+        at = times.missing(job, where, f"status_history.{len(history)}.at", times.file_time(job))
+        history.append({"status": task["status"], "at": at, "historical": True, "recorded_at": times.now(job)})
+    task["status_history"] = [
+        {"status": entry["status"], "at": entry["at"], "actor": _actor(task, entry, job, where, number),
+         **{key: entry[key] for key in ("historical", "recorded_at") if key in entry}}
+        for number, entry in enumerate(history)]
     job.notes.change("status-history")
 
 
-def _changed(completed: object, job: Job, where: str) -> dict[str, object]:
-    """Return when the current status began; a time the old file did not hold is marked as entered later."""
-    if completed is not None:
-        return {"at": times.convert(completed, job, f"{where}.completed")}
-    job.notes.warn("status-time-unknown", where)
-    return {"at": times.now(job), "historical": True, "recorded_at": times.now(job)}
+def _created(task: dict, job: Job, where: str) -> str:
+    """Return when a task was created."""
+    if "created" not in task:
+        task["created"] = times.missing(job, where, "created", evidence.when(_about(task, job)))
+    return task["created"]
+
+
+def _about(task: dict, job: Job, near: str = "") -> list[evidence.Statement]:
+    """Return what other files say about a task."""
+    return job.settings.evidence.about(str(task["id"]), near) if "id" in task else []
+
+
+def _actor(task: dict, entry: dict, job: Job, where: str, number: int) -> dict[str, str]:
+    """Return who made a status change; the claim is evidence of who started the work."""
+    holder = evidence.given(task.get("claimed_by"), "claimed_by") if entry["status"] == "in_progress" else []
+    return names.actor(job, where, f"status_history.{number}.actor",
+                       [*holder, *evidence.who(_about(task, job, str(entry["at"])))])
 
 
 def _claim(task: dict, job: Job, where: str) -> None:
@@ -87,14 +109,14 @@ def _claim(task: dict, job: Job, where: str) -> None:
 
 
 def _reasons(task: dict, job: Job, where: str) -> None:
-    """Give a blocked or cancelled task its required reason and drop a reason its status does not allow."""
+    """Require the reason of a blocked or cancelled task and drop a reason its status does not allow."""
     status = task["status"]
     if status != "blocked" and "blocked_reason" in task:
         job.notes.warn("blocked-reason-dropped", f"{where}: {task.pop('blocked_reason')}")
-    required = {"blocked": "blocked_reason", "cancelled": "reason"}.get(status)
+    required = _REQUIRED.get(status)
     if required and not task.get(required):
-        task[required] = NOT_RECORDED
-        job.notes.warn("reason-unknown", where)
+        task[required] = job.value(where, required, [
+            {"value": item.text[:200], "source": item.source} for item in _about(task, job)])
 
 
 def _assignee(task: dict, job: Job, where: str) -> None:
@@ -103,22 +125,19 @@ def _assignee(task: dict, job: Job, where: str) -> None:
     if old is None:
         return
     job.notes.change("assignee-record")
-    if isinstance(old, str):
-        task["assignee"] = names.identity(old, job, f"{where}.assignee")
+    record = {"kind": "agent", "name": old} if isinstance(old, str) else old
+    if record["kind"] == "human":
+        task["assignee"] = names.person(record["name"], job)
         return
-    if old["kind"] == "human":
-        task["assignee"] = {"name": old["name"], "type": "human"}
-        return
-    given = old.get("agent_type")
-    record: dict[str, object] = names.identity(old["name"], job, f"{where}.assignee") if "name" in old else {}
-    if given in job.settings.agent_types:
-        record = {**{key: value for key, value in record.items() if key != "migrated"}, "type": given}
-    elif given in TUI_KINDS:
-        record["kind"] = given
+    given, name = record.get("agent_type"), record.get("name")
+    known = given if given in job.settings.agent_types else None
+    if given in TUI_KINDS:
         job.notes.warn("agent-type-was-a-tui-kind", f"{where}: {given}")
-    elif given is not None:
-        record = names.identity(given, job, f"{where}.assignee")
+    elif given is not None and known is None:
+        name = name or given
         job.notes.warn("agent-type-was-a-name", f"{where}: {given}")
-    if "requires_human_review" in old:
-        record["requires_human_review"] = old["requires_human_review"]
-    task["assignee"] = record
+    if name is None:
+        name = names.missing(job, where, "assignee.name", evidence.who(_about(task, job)))
+    identity = names.identity(name, job, f"{where}.assignee", known) if name else {}
+    task["assignee"] = {**identity, **({"kind": given} if given in TUI_KINDS else {}),
+                        **{key: record[key] for key in ("requires_human_review",) if key in record}}

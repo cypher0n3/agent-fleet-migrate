@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 
+from . import times
 from .model import Job
 
 _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 _BARE = re.compile(_NAME)
 _ADDRESS = re.compile(f"{_NAME}@{_NAME}")
+PANE = re.compile(r"w\w+:p\w+")
+_NO_PANE = "outside herdr"
+_BUDGET_ID = re.compile(r"(?P<pool>.+?)-(?P<type>target|day-target|cap|ceiling|grant|hold|cost-hint|warn)-(?=\d{8}T)")
 MONITOR = "fleet-monitor"
 # Folders that hold one folder per fleet: the monitor's state, and its configuration.
 FLEET_FOLDERS = ("fleet-monitor", "fleets")
@@ -50,11 +54,50 @@ def address(text: object, job: Job, where: str) -> str:
     return found
 
 
-def identity(text: object, job: Job, where: str) -> dict[str, str]:
-    """Return text as an identity record; a type that the old formats did not hold is marked as migrated."""
-    name, _, fleet = address(text, job, where).partition("@")
-    extra = {"type": "human"} if name.casefold() == "operator" else {"migrated": True}
-    return {"name": name, "fleet": fleet, **extra}
+def identity(text: object, job: Job, where: str, known_type: str | None = None) -> dict[str, str]:
+    """Return text as an identity record; a type that nothing gives is a gap (R-FMT-032, R-FMT-034)."""
+    found = address(text, job, where)
+    name, _, fleet = found.partition("@")
+    kind = known_type or ("human" if name.casefold() == "operator" else job.settings.fill.agent_type(found))
+    if kind is None:
+        job.notes.agents.add(found)
+        return {"name": name, "fleet": fleet}
+    if kind not in job.settings.agent_types | {"human", "lane"}:
+        job.notes.problem("unknown-agent-type", f"{found}: {kind}")
+    return {"name": name, "fleet": fleet, "type": kind}
+
+
+def person(name: str, job: Job) -> dict[str, str]:
+    """Return a person as an identity record; their name need not fit an address."""
+    fleet = fleet_of(job)
+    if fleet is None:
+        job.notes.problem("fleet-needed")
+    return {"name": name, "fleet": fleet or "", "type": "human"}
+
+
+def missing(job: Job, record: str, name: str, candidates: list[dict]) -> str:
+    """Return the fill file's agent for a field that the old file lacks; empty while it is a gap."""
+    value = job.value(record, name, candidates)
+    return address(value, job, f"{record}.{name}") if value else ""
+
+
+def actor(job: Job, record: str, name: str, candidates: list[dict]) -> dict[str, str]:
+    """Return the fill file's agent as an identity record; empty while it is a gap."""
+    value = job.value(record, name, candidates)
+    return identity(value, job, f"{record}.{name}") if value else {}
+
+
+def pane(text: str | None) -> str | None:
+    """Return a recorder's pane, which is null when it was outside herdr."""
+    return None if text == _NO_PANE else text
+
+
+def budget_id(text: str, job: Job) -> str:
+    """Return a budget record's id with its new type name and time form, the same wherever the id is."""
+    match = _BUDGET_ID.match(text)
+    if match is None:
+        return text
+    return f"{match['pool']}-{snake(match['type'])}-{times.convert_id(text[match.end():], job)}"
 
 
 def snake(code: str) -> str:

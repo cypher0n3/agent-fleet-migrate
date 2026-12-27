@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import names, times, yaml_lite
+from .. import evidence, names, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "event-log"
@@ -71,16 +71,17 @@ def matches(path: Path, data: object) -> bool:
 def convert(job: Job) -> Output:
     """Return the new event log, with one record per line and a note for each line in no known form."""
     events: list[dict[str, object]] = []
-    for line in job.source.data or []:
-        events.append(_event(line, job, str(events[-1]["at"]) if events else times.modified(job)))
+    for number, line in enumerate(job.source.data or [], 1):
+        events.append(_event(line, job, number, events[-1]["at"] if events else None))
     return Output(yaml_lite.dumps({**header(KIND), "events": events}), job.source.path)
 
 
-def _event(line: str, job: Job, before: str) -> dict[str, object]:
+def _event(line: str, job: Job, number: int, before: object) -> dict[str, object]:
     head, _, text = line.partition(" ")
     if times.parse(head) is None:
-        job.notes.warn("event-time-unknown", line)
-        return {"at": before, "event": "note", "detail": line}
+        at = times.missing(job, f"line {number}", "at", [
+            *evidence.given(before, "line before it"), {"value": line, "source": "text of the line"}])
+        return {"at": at, "event": "note", "detail": line}
     carried = CARRIED.fullmatch(text)
     text = carried["text"] if carried else text
     event = {"at": times.convert(head, job, "event"),
@@ -131,6 +132,10 @@ def _value(key: str, word: str, job: Job) -> object:
         return names.lookup(word, job)
     if key == "count" and not word.isdecimal():
         return None
+    if key == "wake_id":
+        return times.convert_id(word, job)
+    if key in ("record", "grant"):
+        return names.budget_id(word, job)
     if key in ("reason", "status", "outcome"):
         return word.removesuffix(":")
     moment = times.parse(word)
@@ -153,5 +158,5 @@ def _rest(data: dict[str, object], words: list[str], keys: dict[str, str], job: 
             kept.append(word)
         else:
             key = keys.get(pair["key"], names.snake(pair["key"]))
-            data[key] = pair["value"] if key == "wake_id" else _value(key, pair["value"], job)
+            data[key] = _value(key, pair["value"], job)
     return {"detail": " ".join(kept)} if kept else {}

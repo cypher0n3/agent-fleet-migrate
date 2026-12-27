@@ -2,43 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
-import shutil
-import tempfile
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import folders, registry, yaml_lite
-from .model import Job, Notes, Settings, Source, is_current
+from . import folders, formats, registry, yaml_lite
+from .converters import inbox
+from .errors import MigrateError
+from .model import Job, Settings, Source
+from .result import Result
 
 SKIPPED_FOLDERS = frozenset({".git", ".venv", "node_modules", "__pycache__"})
 # What a converter raises when an old file lacks a field its format requires or holds the wrong type there.
 _SHAPE_ERRORS = (KeyError, TypeError, AttributeError, ValueError, yaml_lite.YamlLiteError)
-
-
-class MigrateError(Exception):
-    """A problem that stops the whole command."""
-
-
-@dataclass
-class Result:
-    """One file of the scan: its kind, state, notes, both contents, and where it goes."""
-
-    path: Path
-    kind: str
-    state: str  # old, current, unused, or problem; converted after a write
-    notes: Notes = field(default_factory=Notes)
-    before: bytes = b""
-    after: bytes = b""
-    target: Path = Path()
-    absorbs: tuple[Path, ...] = ()
-
-    def fail(self, code: str, subject: str = "") -> None:
-        """Record why this file cannot be converted."""
-        self.notes.problem(code, subject)
-        self.state = "problem"
 
 
 def find(paths: list[Path]) -> list[Path]:
@@ -68,6 +47,10 @@ def scan(paths: list[Path], settings: Settings) -> list[Result]:
     taken = {str(data["id"]) for result, data in loaded
              if result.state == "current" and isinstance(data, dict) and "id" in data}
     for result, data in loaded:
+        if data is not None and result.state != "problem":
+            with contextlib.suppress(*_SHAPE_ERRORS):  # its own conversion reports what is wrong with it
+                settings.evidence.read(result.kind, result.path, result.before.decode("utf-8-sig"), data)
+    for result, data in loaded:
         if result.state == "old" and result.kind != "folder-file":
             _convert(result, data, settings, taken)
     results = [result for result, _ in loaded]
@@ -94,8 +77,13 @@ def _load(path: Path) -> tuple[Result, object]:
     except (OSError, ValueError, yaml_lite.YamlLiteError) as error:
         result.fail("unreadable", str(error))
         return result, None
-    if is_current(data) and old is None:
+    standing = formats.standing(data)
+    if standing != "old":
         result.state = "current"
+        if standing:
+            result.fail(standing)
+        else:
+            _check_format(result, data)
         return result, data
     converter = registry.find(path, data)
     if converter is None:
@@ -131,13 +119,33 @@ def _convert(result: Result, data: object, settings: Settings, taken: set[str]) 
     except _SHAPE_ERRORS as error:
         result.fail("malformed", f"{type(error).__name__}: {error}")
         return
+    if output is None:
+        result.state = "unused"
+        return
     result.after = output.text.encode("utf-8")
     result.target = folders.new_place(output.path)
-    result.absorbs = output.absorbs
+    result.absorbs = dict(output.absorbs)
     if result.target != result.path:
         result.notes.change("moved")
     if result.notes.problems:
         result.state = "problem"
+    elif result.notes.gaps or result.notes.agents:
+        result.state = "gaps"
+    else:
+        _check_format(result, _read_back(output.text, result.target))
+
+
+def _read_back(text: str, path: Path) -> dict:
+    """Return the data of a new file's text, as the tools will read it."""
+    if path.suffix == ".ndjson":
+        return json.loads(text)
+    return inbox.split(text)[0] if path.suffix == ".md" else yaml_lite.loads(text)
+
+
+def _check_format(result: Result, data: dict) -> None:
+    """Refuse a file that breaks its own format, whether it was just converted or was already current."""
+    for error in formats.errors(data):
+        result.fail("breaks-format", error)
 
 
 def _check_targets(results: list[Result]) -> None:
@@ -154,50 +162,3 @@ def refuse_jobs(results: list[Result]) -> None:
     jobs = [result.path.stem for result in results if result.state == "old" and folders.is_job(result.path)]
     if jobs:
         raise MigrateError(f"nothing was written; unload these jobs, then add --jobs-unloaded: {', '.join(jobs)}")
-
-
-def backup(results: list[Result], folder: Path) -> None:
-    """Copy every file about to change into a new folder, under its full path."""
-    try:
-        folder.mkdir(parents=True, mode=0o700)
-        for result in results:
-            for path in (result.path, *result.absorbs):
-                target = folder / path.relative_to(path.anchor)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, target)
-            if (folder / result.path.relative_to(result.path.anchor)).read_bytes() != result.before:
-                raise MigrateError(f"{result.path}: changed while it was being converted; nothing was written")
-    except OSError as error:
-        raise MigrateError(f"backup failed, nothing was written: {error}") from error
-
-
-def write(result: Result) -> None:
-    """Write one file's new content at its place in one step, then remove the old files it replaces."""
-    path, target = result.path, result.target
-    try:
-        if path.read_bytes() != result.before:
-            raise MigrateError(f"{path}: changed while it was being converted; not written")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
-        try:
-            with os.fdopen(handle, "wb") as stream:
-                stream.write(result.after)
-            shutil.copymode(path, name)
-            os.replace(name, target)
-        except OSError:
-            os.unlink(name)
-            raise
-        for old in (path, *result.absorbs):
-            if old != target:
-                old.unlink()
-    except OSError as error:
-        raise MigrateError(f"{path}: not written: {error}") from error
-
-
-def remove_empty(results: list[Result]) -> None:
-    """Remove each old configuration folder that a move left empty, and saved messages' empty sent and dead folders."""
-    left = {folder for result in results if result.state == "converted" and result.target.parent != result.path.parent
-            for folder in result.path.parents if not result.target.is_relative_to(folder)}
-    for folder in sorted(left, key=lambda path: len(path.parts), reverse=True):
-        if folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()

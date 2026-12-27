@@ -30,9 +30,9 @@ def convert(job: Job) -> Output:
     if path.name == KINDS_FILE:
         job.notes.problem("kinds-without-configuration")
         return Output("", path)
-    absorbed = tuple(_kinds_files(path))
-    for file in absorbed:
-        _merge(data, yaml_lite.load(file)["agent_kinds"], job, file)
+    absorbed = {file: file.read_bytes() for file in _kinds_files(path)}
+    for file, content in absorbed.items():
+        _merge(data, yaml_lite.loads(content.decode("utf-8-sig"))["agent_kinds"], job, file)
     for fleet in [data, *(data.get("fleets") or {}).values()]:
         roles.rename_each(fleet.get("agents"), job)
         meta = fleet.get("meta")

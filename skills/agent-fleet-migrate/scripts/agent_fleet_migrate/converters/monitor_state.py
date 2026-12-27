@@ -35,14 +35,15 @@ def convert(job: Job) -> Output:
     """Return a stopped monitor's state in the new form."""
     data = job.source.data
     now = times.now(job)
-    heartbeat = {"at": times.convert_epoch(data["heartbeat"], job, "heartbeat"),
-                 "next_tick_due": times.convert_epoch(data["next_tick_due"], job, "next_tick_due")} \
-        if "heartbeat" in data else {}
+    heartbeat = {new: times.convert_epoch(data[old], job, old) if old in data
+                 else times.missing(job, "monitor", f"heartbeat.{new}", times.file_time(job))
+                 for old, new in (("heartbeat", "at"), ("next_tick_due", "next_tick_due"))}
+    stopped = times.missing(job, "monitor", "daemon.since", [{"value": heartbeat["at"], "source": "last heartbeat"}])
     for key in _DROPPED:
         if data.get(key):
             job.notes.warn("state-dropped", key)
     state = {**header(KIND), "meta": {"created": now, "updated": now}, "heartbeat": heartbeat,
-             "daemon": {"state": "stopped", "backoff_seconds": 0, "since": now}, "seats": _seats(data, job),
+             "daemon": {"state": "stopped", "backoff_seconds": 0, "since": stopped}, "seats": _seats(data, job),
              "captains": {}, "checks": {}, "wakes": {},
              "episodes": {"hung_pane": {}, "missing_captain": {}}, "degraded": {}, "notifications": {},
              "grants": _grants(job)}
@@ -88,7 +89,7 @@ def _grants(job: Job) -> dict[str, dict[str, str]]:
     for grant, end in until.items():
         if end and end <= job.settings.now and grants[grant] != "revoked":
             grants[grant] = "expired"
-    return {grant: {"status": status} for grant, status in grants.items()}
+    return {names.budget_id(grant, job): {"status": status} for grant, status in grants.items()}
 
 
 def _lines(log: Path, job: Job) -> list[str]:

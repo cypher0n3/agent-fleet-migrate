@@ -52,14 +52,20 @@ class EventLogTest(MigrateCase):
             with self.subTest(line=line):
                 self.assertEqual(event, {"at": AT, **expected})
 
-    def test_line_without_a_time_takes_the_one_before_it(self) -> None:
+    def test_ids_take_the_new_time_form(self) -> None:
+        text = yaml_lite.dumps(["2026-05-01T12:00:00Z REVIEW-RETRY alice 20260501T120000Z-ab",
+                                "2026-05-01T12:00:00Z BUDGET-END p-day-target-20260501T120000Z-2"])
+        events = self.convert("event_log.yaml", text)[0]["events"]
+        self.assertEqual(events[0]["data"], {"wake_id": "20260501T080000-0400-ab"})
+        self.assertEqual(events[1]["subject"], "p-day_target-20260501T080000-0400-2")
+
+    def test_line_without_a_time_is_a_gap(self) -> None:
         name = "fleet-monitor/reef/event_log.yaml.bak-20260501T120000-1-rotate"
-        data, result = self.convert(name, "- no time\n- 2026-05-01T12:00:00Z ACK alice wake=x\n- again\n", fleet=None)
-        self.assertEqual(data["events"], [
-            {"at": "2026-06-01T07:00:00-04:00", "event": "note", "detail": "no time"},
-            {"at": AT, "event": "ack", "subject": "alice@reef", "data": {"wake_id": "x"}},
-            {"at": AT, "event": "note", "detail": "again"}])
-        self.assertEqual(sum(result.notes.warnings.values()), 2)
+        text = "- no time\n- 2026-05-01T12:00:00Z ACK alice wake=x\n- again\n"
+        self.assertEqual(self.gaps(name, text, fleet=None),
+                         {("line 1", "at"): ["no time"], ("line 3", "at"): [AT, "again"]})
+        data, _ = self.convert(name, text, fleet=None, given={"at": AT})
+        self.assertEqual(data["events"][2], {"at": AT, "event": "note", "detail": "again"})
 
     def test_empty_log(self) -> None:
         self.assertEqual(self.convert("event_log.yaml", "")[0]["events"], [])

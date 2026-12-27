@@ -3,3 +3,4 @@ __pycache__/
 .markdownlint-repo/
 .markdownlint-rules
 .venv/
+node_modules/

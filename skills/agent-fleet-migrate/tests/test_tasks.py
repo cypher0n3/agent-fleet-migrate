@@ -6,14 +6,21 @@ from __future__ import annotations
 from support import MigrateCase
 
 MIGRATED = "2026-06-01T08:00:00-04:00"
+FIRST, SECOND, THIRD = (f"2026-05-0{day}T08:00:00-04:00" for day in (1, 2, 3))
+ALICE = {"name": "alice", "fleet": "harbor", "type": "coder"}
+ACTOR = {"status_history.actor": "alice"}
 
 
 class TasksTest(MigrateCase):
-    def task(self, body: str, **settings: object) -> tuple[dict, dict]:
-        """Convert a file with one task and return the task and the warnings."""
-        lines = "".join(f"    {line}\n" for line in body.splitlines())
-        data, result = self.convert("todos.yaml", f"todos:\n  - id: a\n{lines}", **settings)
+    def task(self, body: str, given: dict[str, object] | None = None, **settings: object) -> tuple[dict, dict]:
+        """Convert a file with one task made on the first of May and return the task and the warnings."""
+        data, result = self.convert("todos.yaml", self.board(body), given={**ACTOR, **(given or {})}, **settings)
         return data["todos"][0], dict(result.notes.warnings)
+
+    @staticmethod
+    def board(body: str, created: str = "    created: '2026-05-01T12:00:00Z'\n") -> str:
+        lines = "".join(f"    {line}\n" for line in body.splitlines())
+        return f"meta: {{created: '2026-05-01T12:00:00Z'}}\ntodos:\n  - id: a\n    title: A\n{created}{lines}"
 
     def test_document(self) -> None:
         data, _ = self.convert("todos.yaml", """meta:
@@ -29,16 +36,16 @@ todos:
       - id: child
         title: Child
         status: pending
+        created: '2026-05-01T12:00:00Z'
         recorded_at: '2026-05-01T12:00:00Z'
-""")
+""", given=ACTOR)
         self.assertEqual(data["kind"], "agent-fleet-todo")
-        self.assertEqual(data["meta"], {
-            "title": "Board", "created": "2026-05-01T08:00:00-04:00", "updated": MIGRATED})
+        self.assertEqual(data["meta"], {"title": "Board", "created": FIRST, "updated": MIGRATED})
         self.assertEqual(data["config"], {"ref_kinds": ["chore"]})
         parent = data["todos"][0]
-        self.assertEqual((parent["status"], parent["created"]), ("pending", "2026-05-01T08:00:00-04:00"))
-        self.assertEqual(parent["status_history"], [{"status": "pending", "at": "2026-05-01T08:00:00-04:00"}])
-        self.assertEqual(parent["subtasks"][0]["recorded_at"], "2026-05-01T08:00:00-04:00")
+        self.assertEqual((parent["status"], parent["created"]), ("pending", FIRST))
+        self.assertEqual(parent["status_history"], [{"status": "pending", "at": FIRST, "actor": ALICE}])
+        self.assertEqual(parent["subtasks"][0]["recorded_at"], FIRST)
 
     def test_done_task_takes_its_completion_time(self) -> None:
         task, warnings = self.task("""status: done
@@ -46,59 +53,82 @@ completed: '2026-05-03T12:00:00Z'
 status_history:
   - status: in_progress
     at: '2026-05-02T12:00:00Z'""")
-        self.assertEqual(task["status_history"], [{"status": "in_progress", "at": "2026-05-02T08:00:00-04:00"},
-                                                  {"status": "done", "at": "2026-05-03T08:00:00-04:00"}])
+        self.assertEqual([(entry["status"], entry["at"]) for entry in task["status_history"]],
+                         [("pending", FIRST), ("in_progress", SECOND), ("done", THIRD)])
         self.assertNotIn("completed", task)
         self.assertEqual(warnings, {})
+
+    def test_every_completion_time_is_kept(self) -> None:
+        done = "status_history:\n  - {status: done, at: '2026-05-02T12:00:00Z'}"
+        for completed, expected in (("2026-05-03T12:00:00Z", [SECOND, THIRD]), ("2026-05-02T12:00:00Z", [SECOND])):
+            with self.subTest(completed=completed):
+                task, _ = self.task(f"status: done\ncompleted: '{completed}'\n{done}")
+                self.assertEqual([entry["at"] for entry in task["status_history"][1:]], expected)
+        task, _ = self.task("status: pending\ncompleted: '2026-05-02T12:00:00Z'", {"status_history.at": THIRD})
+        self.assertEqual([entry["status"] for entry in task["status_history"]], ["pending", "done", "pending"])
 
     def test_history_is_put_in_time_order_and_not_repeated(self) -> None:
         task, _ = self.task("""status: done
 status_history:
   - {status: done, at: '2026-05-03T12:00:00Z'}
+  - {status: pending, at: '2026-05-01T12:00:00Z'}
   - {status: in_progress, at: '2026-05-02T12:00:00Z'}""")
-        self.assertEqual([entry["status"] for entry in task["status_history"]], ["in_progress", "done"])
+        self.assertEqual([entry["status"] for entry in task["status_history"]], ["pending", "in_progress", "done"])
 
-    def test_status_with_no_known_time(self) -> None:
-        task, warnings = self.task("status: in_progress\nclaimed_by: alice")
-        self.assertEqual(task["status_history"], [
-            {"status": "in_progress", "at": MIGRATED, "historical": True, "recorded_at": MIGRATED}])
-        self.assertEqual(task["claim"], {"by": {"name": "alice", "fleet": "harbor", "migrated": True}, "at": MIGRATED})
-        self.assertIn(("status-time-unknown", "task a"), warnings)
+    def test_what_the_old_file_lacks_is_a_gap(self) -> None:
+        text = self.board("status: in_progress\nclaimed_by: alice", created="").replace(
+            "meta: {created: '2026-05-01T12:00:00Z'}\n", "")
+        self.assertEqual(self.gaps("todos.yaml", text), {
+            ("meta", "created"): ["2026-06-01T07:00:00-04:00"], ("task a", "created"): [],
+            ("task a", "status_history.1.at"): ["2026-06-01T07:00:00-04:00"],
+            ("task a", "status_history.0.actor"): [], ("task a", "status_history.1.actor"): ["alice"]})
+        for status, field in (("blocked", "blocked_reason"), ("cancelled", "reason"), ("duplicate", "duplicate_of")):
+            self.assertIn(("task a", field), self.gaps("todos.yaml", self.board(f"status: {status}")))
+
+    def test_given_time_is_marked_as_entered_later(self) -> None:
+        task, _ = self.task("status: in_progress\nclaimed_by: alice", {"status_history.at": "2026-05-02T12:00:00Z"})
+        self.assertEqual(task["status_history"][1], {
+            "status": "in_progress", "at": SECOND, "actor": ALICE, "historical": True, "recorded_at": MIGRATED})
+        self.assertEqual(task["claim"], {"by": ALICE, "at": SECOND})
 
     def test_claim_outside_progress_is_dropped(self) -> None:
         task, warnings = self.task("status: pending\nclaimed_by: alice")
-        self.assertNotIn("claim", task)
-        self.assertNotIn("claimed_by", task)
+        self.assertFalse({"claim", "claimed_by"} & task.keys())
         self.assertIn(("claim-dropped", "task a: alice"), warnings)
 
     def test_reasons(self) -> None:
-        task, _ = self.task("status: blocked\nblocked_reason: Waits for b")
+        later = {"status_history.at": SECOND}
+        task, _ = self.task("status: blocked\nblocked_reason: Waits for b", later)
         self.assertEqual(task["blocked_reason"], "Waits for b")
-        task, _ = self.task("status: blocked")
-        self.assertEqual(task["blocked_reason"], "Not recorded before migration.")
-        task, _ = self.task("status: cancelled")
-        self.assertEqual(task["reason"], "Not recorded before migration.")
+        self.assertEqual(self.task("status: cancelled", {**later, "reason": "Moot"})[0]["reason"], "Moot")
         task, warnings = self.task("status: pending\nblocked_reason: Old wait")
         self.assertNotIn("blocked_reason", task)
         self.assertIn(("blocked-reason-dropped", "task a: Old wait"), warnings)
 
     def test_assignees(self) -> None:
         cases = {
-            "alice": {"name": "alice", "fleet": "harbor", "migrated": True},
-            "{kind: human, name: Sam Doe}": {"name": "Sam Doe", "type": "human"},
-            "{kind: agent, agent_type: coder, requires_human_review: true}": {
-                "type": "coder", "requires_human_review": True},
-            "{kind: agent, name: alice, agent_type: codex}": {"name": "alice", "fleet": "harbor", "migrated": True,
-                                                              "kind": "codex"},
-            "{kind: agent, agent_type: bob}": {"name": "bob", "fleet": "harbor", "migrated": True},
-            "{kind: agent, name: alice}": {"name": "alice", "fleet": "harbor", "migrated": True},
+            "alice": ALICE,
+            "{kind: human, name: Sam Doe}": {"name": "Sam Doe", "fleet": "harbor", "type": "human"},
+            "{kind: agent, agent_type: reviewer, requires_human_review: true}": {
+                **ALICE, "type": "reviewer", "requires_human_review": True},
+            "{kind: agent, name: alice, agent_type: codex}": {**ALICE, "kind": "codex"},
+            "{kind: agent, agent_type: bob}": {**ALICE, "name": "bob"},
+            "{kind: agent, name: alice, agent_type: reviewer}": {**ALICE, "type": "reviewer"},
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(self.task(f"assignee: {text}")[0]["assignee"], expected)
-        warnings = self.task("assignee: {kind: agent, agent_type: bob}")[1]
-        self.assertIn(("agent-type-was-a-name", "task a: bob"), warnings)
-        task, _ = self.task("assignee: {kind: agent, agent_type: bob}", agent_types=frozenset({"bob"}))
-        self.assertEqual(task["assignee"], {"type": "bob"})
-        task, _ = self.task("assignee: {kind: agent, name: alice, agent_type: coder}")
-        self.assertEqual(task["assignee"], {"name": "alice", "fleet": "harbor", "type": "coder"})
+                self.assertEqual(self.task(f"assignee: {text}", {"assignee.name": "alice"})[0]["assignee"], expected)
+
+    def test_unknown_type_never_replaces_the_name(self) -> None:
+        text = self.board("assignee: {kind: agent, name: dana, agent_type: pilot}")
+        result = self.scan(self.put("todos.yaml", text))[0]
+        self.assertEqual((result.state, result.notes.agents), ("gaps", {"dana@harbor"}))
+        self.assertIn(("agent-type-was-a-name", "task a: pilot"), result.notes.warnings)
+        self.assertIn(b"name: dana", result.after)
+
+    def test_type_outside_the_definitions(self) -> None:
+        problems = self.problems("todos.yaml", self.board("assignee: alice"), agent_types=frozenset({"x"}),
+                                 fill=self.fill({"alice@harbor": "pilot"}))
+        self.assertEqual(problems, [("unknown-agent-type", "alice@harbor: pilot")])
+        self.assertIn(("fleet-needed", ""), self.problems(
+            "todos.yaml", self.board("assignee: {kind: human, name: Sam Doe}"), fleet=None))

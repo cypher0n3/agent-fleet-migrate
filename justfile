@@ -1,6 +1,6 @@
 root_dir := justfile_directory()
 skill := "skills/agent-fleet-migrate"
-export PATH := root_dir / ".venv/bin:" + env("PATH")
+export PATH := root_dir / ".venv/bin:" + root_dir / "node_modules/.bin:" + env("PATH")
 
 # List the recipes
 default:
@@ -15,7 +15,7 @@ venv:
     .venv/bin/python -m pip install --quiet --upgrade pip
     .venv/bin/python -m pip install --quiet -r requirements-dev.txt
 
-# Install the custom Markdown rules
+# Install the Markdown linter and its custom rules
 install-markdownlint:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -26,9 +26,18 @@ install-markdownlint:
         git clone --quiet --depth 1 https://github.com/cypher0n3/docs-as-code-tools.git .markdownlint-repo
     fi
     ln -sfn .markdownlint-repo/markdownlint-rules .markdownlint-rules
+    npm install --no-save --no-package-lock --silent markdownlint-cli2
 
 # Run every check
-ci: lint test
+ci: tools lint test
+
+# Stop with the way to install the tools when any is missing
+[private]
+tools:
+    #!/usr/bin/env bash
+    for tool in flake8 pylint xenon radon vulture bandit yamllint coverage markdownlint-cli2; do
+        command -v "$tool" >/dev/null || { echo "$tool is not installed; run: just setup" >&2; exit 1; }
+    done
 
 # Run every linter
 lint: lint-python lint-yaml lint-md

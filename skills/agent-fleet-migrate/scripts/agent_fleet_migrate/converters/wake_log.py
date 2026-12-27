@@ -72,6 +72,8 @@ def _entry(entry: dict, job: Job, index: int) -> dict:
             job.notes.change("field-renamed", f"{old} to {new}")
     times.convert_field(entry, "at", job, where)
     names.convert_field(entry, "captain", job, where)
+    if "wake_id" in entry:
+        entry["wake_id"] = times.convert_id(entry["wake_id"], job)
     old_reason = entry.pop("skip_reason", None)
     reason, remedy = skip(old_reason) if old_reason else ({}, {})
     entry["result"] = _result(entry["decision"], str(reason.get("code", "")))

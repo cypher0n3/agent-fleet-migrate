@@ -51,12 +51,17 @@ class SavedMessageTest(MigrateCase):
                 self.assertEqual((data["state"], data.get("dead_reason"), data.get("refusal_reason")), expected)
                 self.assertIsNone(data["reported_at"])
         refusal = {"code": 10, "reason": "typed_text", "detail": "A draft"}
-        data = self.message("dead/a.json", dead_reason="expired", reported=True, dead_at=OLD["created"],
-                            last_refusal=refusal, status_at_refusal={"agent_status": "idle"})
+        fields = {**OLD, "dead_reason": "expired", "reported": True, "dead_at": OLD["created"], "last_refusal": refusal,
+                  "status_at_refusal": {"agent_status": "idle"}}
+        name = f"{PANE}/dead/a.json"
+        self.assertEqual(self.gaps(name, json.dumps(fields)), {
+            ("message", "last_refusal.at"): [OLD["created"]] * 2, ("message", "reported_at"): [OLD["created"]]})
+        given = {"last_refusal.at": CREATED, "reported_at": CREATED}
+        fill = self.fill({}, {str(self.root / name): {"message": given}})
+        data = json.loads(self.scan(self.root / name, fill=fill)[0].after)
         self.assertEqual(data["reported_at"], CREATED)
         self.assertEqual(data["last_refusal"],
-                         {"at": None, "status": "idle", "reason": "typed_text", "detail": "A draft",
-                          "migrated": True})
+                         {"at": CREATED, "status": "idle", "reason": "typed_text", "detail": "A draft"})
 
     def test_problems(self) -> None:
         self.assertEqual(self.problems(f"{PANE}/dead/a.json", json.dumps({**OLD, "dead_reason": "odd"})),

@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import yaml_lite
-from .converters import (alerts, backends, budget_watch, decision_log, deliverer_log, event_log, fleet_config, inbox,
-                         monitor_state, policy, saved_message, tasks, wake_log, work_log, work_log_root)
+from .converters import (alerts, backends, budget_records, budget_watch, decision_log, deliverer_log, event_log,
+                         fleet_config, hang_watch, inbox, monitor_state, pace, policy, saved_message, seats, tasks,
+                         wake_log, work_log, work_log_root)
 from .model import Job, Output
 
 
@@ -23,10 +24,13 @@ class Converter:
     convert: Callable[[Job], Output]
 
 
-CONVERTERS = tuple(
+CONVERTERS = (*(
+    Converter(kind, seats.claims(kind), yaml_lite.loads, seats.matches(kind), seats.convert(kind))
+    for kind in (seats.BACKEND_SEATS, seats.TEMP_AGENTS)), *(
     Converter(module.KIND, module.claims, getattr(module, "parse", yaml_lite.loads), module.matches, module.convert)
     for module in (event_log, wake_log, monitor_state, alerts, inbox, saved_message, deliverer_log, budget_watch,
-                   policy, fleet_config, backends, work_log_root, work_log, decision_log, tasks))
+                   budget_records, hang_watch, pace, policy, fleet_config, backends, work_log_root, work_log,
+                   decision_log, tasks)))
 
 
 def claimant(path: Path) -> Converter | None:

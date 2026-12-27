@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
-SCHEMA = 1
-KIND_PREFIX = "agent-fleet-"
-# The agent definitions the suite ships; --agent-type adds to them (R-FMT-028, R-FMT-034).
-AGENT_TYPES = frozenset({
-    "architect", "coder", "docs-writer", "feature-author", "investigator", "planner", "researcher", "reviewer",
-    "reviewer-go", "spec-author", "test-runner"})
+from .evidence import SOURCES, Evidence
+from .fill import Fill
+from .formats import KIND_PREFIX, SCHEMA
 
 
 @dataclass
@@ -23,6 +20,8 @@ class Notes:
     changes: Counter[tuple[str, str]] = field(default_factory=Counter)
     warnings: Counter[tuple[str, str]] = field(default_factory=Counter)
     problems: Counter[tuple[str, str]] = field(default_factory=Counter)
+    gaps: list[dict[str, object]] = field(default_factory=list)
+    agents: set[str] = field(default_factory=set)  # agents whose type is not known
 
     def change(self, code: str, subject: str = "") -> None:
         """Record something the new file says differently."""
@@ -51,7 +50,9 @@ class Settings:
     now: datetime
     fleet: str | None = None
     names: Mapping[str, str] = field(default_factory=dict)
-    agent_types: frozenset[str] = AGENT_TYPES
+    agent_types: frozenset[str] = frozenset()
+    fill: Fill = field(default_factory=Fill)
+    evidence: Evidence = field(default_factory=Evidence)
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,21 @@ class Job:
     settings: Settings
     notes: Notes = field(default_factory=Notes)
     taken_ids: set[str] = field(default_factory=set)
+    zone: tzinfo | None = field(init=False)  # of the times it writes; a work log has its own
+
+    def __post_init__(self) -> None:
+        self.zone = self.settings.zone
+
+    def value(self, record: str, name: str, candidates: Iterable[dict] = (),
+              checked: tuple[str, ...] = SOURCES) -> str | None:
+        """Return the fill file's value for a field that the old file lacks, or record the gap and return None."""
+        found = self.settings.fill.value(self.source.path, record, name)
+        if found is None:
+            self.notes.gaps.append({"record": record, "field": name, "checked": [str(self.source.path), *checked],
+                                    "candidates": list(candidates)})
+            return None
+        self.notes.change("filled", name)
+        return str(found)
 
     def new_id(self, base: str) -> str:
         """Return base, with a number from 2 up when another item already has it (R-FMT-035)."""
@@ -89,19 +105,9 @@ class Output:
 
     text: str
     path: Path
-    absorbs: tuple[Path, ...] = ()
+    absorbs: Mapping[Path, bytes] = field(default_factory=dict)
 
 
 def header(name: str) -> dict[str, object]:
     """Return the two fields every new file begins with (R-FMT-025)."""
     return {"schema": SCHEMA, "kind": KIND_PREFIX + name}
-
-
-def is_current(data: object) -> bool:
-    """Return whether data names a schema and an agent-fleet kind; its shape is never consulted (R-COMPAT-004)."""
-    if not isinstance(data, dict):
-        return False
-    kind, schema = data.get("kind"), data.get("schema")
-    if not isinstance(schema, int) or isinstance(schema, bool) or schema < SCHEMA:
-        return False
-    return isinstance(kind, str) and kind.startswith(KIND_PREFIX)

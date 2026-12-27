@@ -69,7 +69,7 @@ class WakeLogTest(MigrateCase):
             ("code-not-listed", code): 1 for code in ("quiet_hours", "policy_rejected", "other")})
 
     def test_error(self) -> None:
-        text = yaml_lite.dumps([{"decision": "error", "skip_reason": "It broke"}])
+        text = yaml_lite.dumps([{"time": "2026-05-01T12:00:00Z", "decision": "error", "skip_reason": "It broke"}])
         self.assertEqual(self.convert("wake_log.yaml", text)[0]["entries"][0]["result"], "error")
 
     def test_empty_log(self) -> None:

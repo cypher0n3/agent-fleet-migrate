@@ -47,7 +47,7 @@ def _window(text: str, job: Job, where: str) -> dict[str, object]:
     stamps = [times.convert(part, job, f"{where}.window") for part in parts]
     job.notes.change("window-fields")
     if len(stamps) == 1:
-        return {"start": None, "resets": None, "read_at": stamps[0]}
+        return {"read_at": stamps[0]}
     start, resets, *read = stamps
     return {"start": start, "resets": resets, **({"read_at": read[0]} if read else {}), **drift}
 
@@ -57,17 +57,19 @@ def _marker(key: str, marker: dict, job: Job, where: str) -> dict[str, object]:
     kind, _, rest = key.partition("|")
     window, scope, line = rest.rsplit("|", 2)
     job.notes.change("marker-record")
-    return {"kind": kind, "scope": scope, "line": None if line == "None" else float(line), "day": marker["day"],
+    return {"type": kind, "scope": scope, "line": None if line == "None" else float(line), "day": marker["day"],
             "window": _window(marker["window"], job, where), "alert_window": _window(window, job, where)}
 
 
 def _alert(alert: dict, job: Job, where: str) -> None:
+    documents.renamed(alert, "kind", "type")
     alert["window"] = _window(alert["window"], job, where)
     outcomes = alert.pop("outcomes")
     told = [*alert["recipients"], *(name for name in outcomes if name not in alert["recipients"])]
-    alert["recipients"] = [{"name": names.address(name, job, where), **_outcome(outcomes.get(name))} for name in told]
+    alert["recipients"] = [{"recipient": names.address(name, job, where), **_outcome(outcomes.get(name))}
+                           for name in told]
     if "workers" in alert:
-        alert["workers"] = [names.address(name, job, where) for name in alert["workers"]]
+        alert["workers"] = [{"recipient": names.address(name, job, where)} for name in alert["workers"]]
     reached = "delivered" in outcomes.values()
     alert["state"] = "delivered" if alert.pop("complete") else "partly_delivered" if reached else "pending"
     alert["steps_done"] = [step for step in ("logged", "inbox") if alert.pop(step)]
