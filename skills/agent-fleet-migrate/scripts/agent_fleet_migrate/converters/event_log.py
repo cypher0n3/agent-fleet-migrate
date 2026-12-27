@@ -20,6 +20,7 @@ class Form:
     """An old event's leading words by their new field names, which one is the subject, and new names of its pairs.
 
     The subject is in the data too, unless it is apart. The rest of the line is a field when the form names one.
+    The new event has the old name unless the form gives another, which the subject itself wrote.
     """
 
     words: tuple[str, ...]
@@ -27,11 +28,13 @@ class Form:
     keys: tuple[tuple[str, str], ...] = ()
     apart: bool = False
     rest: str = ""
+    event: str = ""
 
 
 FORMS = {
     "ACK": Form(("agent",), "agent", (("wake", "wake_id"),), apart=True),
-    "OUTCOME": Form(("recipient",), "recipient", (("duty", "duty"), ("wake", "duty"), ("kind", "kind"))),
+    "OUTCOME": Form(("recipient",), "recipient", (("duty", "wake_id"), ("wake", "wake_id"), ("kind", "outcome")),
+                    apart=True, event="ack"),
     "REVIEW-RETRY": Form(("captain", "wake_id"), "captain"),
     "GRANT-START": Form(("pool", "grant", "read_at"), "pool"),
     "NOTIONAL-START": Form(("pool", "seat", "kind", "model", "effort", "read_at"), "pool"),
@@ -96,15 +99,17 @@ def _formed(text: str, job: Job) -> dict[str, object] | None:
     data = {key: _value(key, word, job) for key, word in zip(form.words, words)}
     if None in data.values():
         return None
-    actor = {"actor": names.address(by["actor"], job, "event")} if by else {}
     subject = data.pop(form.subject) if form.apart else data[form.subject]
+    writer = names.address(by["actor"], job, "event") if by else subject if form.event else None
+    actor = {"actor": writer} if writer else {}
     detail = _rest(data, words[len(form.words):], dict(form.keys), job)
     if form.rest and "detail" in detail:
         data[form.rest] = detail.pop("detail")
     failed = _FAILED.fullmatch(str(data.get("outcome")))
     if failed:
         data.update({"outcome": "error", "exit_code": int(failed[1])})
-    return {"event": names.snake(name), "subject": subject, **actor, **({"data": data} if data else {}), **detail}
+    return {"event": form.event or names.snake(name), "subject": subject, **actor,
+            **({"data": data} if data else {}), **detail}
 
 
 def _value(key: str, word: str, job: Job) -> object:
@@ -113,12 +118,10 @@ def _value(key: str, word: str, job: Job) -> object:
         return names.lookup(word, job)
     if key in _NAMES:
         return word
-    if key in ("wake_id", "duty"):
+    if key == "wake_id":
         return times.convert_id(word, job)
     if key == "grant":
         return names.budget_id(word, job)
-    if key == "kind":
-        return "none_needed" if word == "none-needed" else word
     if key in ("alert", "outcome"):
         return names.snake(word.removesuffix(":"))
     moment = times.parse(word)

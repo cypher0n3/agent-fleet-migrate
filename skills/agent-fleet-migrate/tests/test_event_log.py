@@ -102,9 +102,9 @@ BUDGET = {
 WAKES = {
     "ACK alice wake=20260501-ab": event("ack", ALICE, wake_id="20260501-ab"),
     "OUTCOME alice duty=123 kind=none-needed": event(
-        "outcome", ALICE, recipient=ALICE, duty="123", kind="none_needed"),
+        "ack", ALICE, None, ALICE, wake_id="123", outcome="none_needed"),
     "OUTCOME alice duty=123 kind=acted note=two tasks sent": event(
-        "outcome", ALICE, "note=two tasks sent", recipient=ALICE, duty="123", kind="acted"),
+        "ack", ALICE, "note=two tasks sent", ALICE, wake_id="123", outcome="acted"),
     "CHECKED alice backlog-review: board": event(
         "checked", ALICE, captain=ALICE, reason="routine_duties", outcome="board"),
     "CHECKED alice blocked:bob: two tasks sent": event(
