@@ -78,13 +78,16 @@ class BudgetWatchTest(MigrateCase):
       c: {{window: '2026-05-01T12:00:00Z', recipients: [], {unsent}}}
       d: {{window: '3.5|{WINDOW}', recipients: [], {alert}}}
     amount_markers:
-      m: {{day: '2026-05-01', window: '{WINDOW}'}}
+      'STOP|{WINDOW}||None': {{day: '2026-05-01', window: '{WINDOW}'}}
+      'AMOUNT|{WINDOW}|big|80.0': {{day: '2026-05-01', window: '{WINDOW}'}}
   q: {{}}
 """)
         pool = data["pools"]["p"]
         window = {"start": NOON, "resets": "2026-05-08T08:00:00-04:00"}
         self.assertEqual(pool["last_sample"], {"used": 1, "read_at": NOON, "window": window})
-        self.assertEqual(pool["amount_markers"]["m"]["window"], window)
+        marker = {"day": "2026-05-01", "window": window, "alert_window": window}
+        self.assertEqual(pool["amount_markers"], [{"kind": "STOP", "scope": "", "line": None, **marker},
+                                                  {"kind": "AMOUNT", "scope": "big", "line": 80.0, **marker}])
         first, second, third, fourth = pool["book"].values()
         self.assertEqual(first["recipients"], [
             {"name": "alice@harbor", "outcome": "delivered", "exit_code": None},

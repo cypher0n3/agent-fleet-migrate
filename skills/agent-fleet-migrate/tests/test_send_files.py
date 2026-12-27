@@ -55,7 +55,8 @@ class SavedMessageTest(MigrateCase):
                             last_refusal=refusal, status_at_refusal={"agent_status": "idle"})
         self.assertEqual(data["reported_at"], CREATED)
         self.assertEqual(data["last_refusal"],
-                         {"at": None, "status": "idle", "reason": "typed_text", "detail": "A draft"})
+                         {"at": None, "status": "idle", "reason": "typed_text", "detail": "A draft",
+                          "migrated": True})
 
     def test_problems(self) -> None:
         self.assertEqual(self.problems(f"{PANE}/dead/a.json", json.dumps({**OLD, "dead_reason": "odd"})),

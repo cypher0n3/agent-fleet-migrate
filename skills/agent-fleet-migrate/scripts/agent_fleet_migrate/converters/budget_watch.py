@@ -34,8 +34,9 @@ def convert(job: Job) -> Output:
             sample["window"] = _window(sample["window"], job, where)
         for alert in pool.get("book", {}).values():
             _alert(alert, job, where)
-        for marker in pool.get("amount_markers", {}).values():
-            marker["window"] = _window(marker["window"], job, where)
+        if "amount_markers" in pool:
+            pool["amount_markers"] = [_marker(key, marker, job, where)
+                                      for key, marker in pool["amount_markers"].items()]
     return Output(yaml_lite.dumps(documents.with_first(data, header(KIND))), job.source.path)
 
 
@@ -49,6 +50,15 @@ def _window(text: str, job: Job, where: str) -> dict[str, object]:
         return {"start": None, "resets": None, "read_at": stamps[0]}
     start, resets, *read = stamps
     return {"start": start, "resets": resets, **({"read_at": read[0]} if read else {}), **drift}
+
+
+def _marker(key: str, marker: dict, job: Job, where: str) -> dict[str, object]:
+    """Return a sent-once marker as a record, with the fields that its old key joined: kind, window, scope, line."""
+    kind, _, rest = key.partition("|")
+    window, scope, line = rest.rsplit("|", 2)
+    job.notes.change("marker-record")
+    return {"kind": kind, "scope": scope, "line": None if line == "None" else float(line), "day": marker["day"],
+            "window": _window(marker["window"], job, where), "alert_window": _window(window, job, where)}
 
 
 def _alert(alert: dict, job: Job, where: str) -> None:

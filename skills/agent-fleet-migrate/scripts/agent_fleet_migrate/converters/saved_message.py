@@ -79,9 +79,10 @@ def _state(path: Path, data: dict, job: Job) -> tuple[str, dict[str, str]]:
 
 
 def _refusal(data: dict) -> dict[str, object] | None:
-    """Return the last refusal; the old record held no time for it."""
+    """Return the last refusal, marked as migrated because the old record held no time for it."""
     old = data.get("last_refusal")
     if not old:
         return None
     status = (data.get("status_at_refusal") or {}).get("agent_status")
-    return {"at": None, "status": status, "reason": old["reason"], "detail": old.get("detail", "")}
+    return {"at": None, "status": status, "reason": old["reason"], "detail": old.get("detail", ""),
+            "migrated": True}
