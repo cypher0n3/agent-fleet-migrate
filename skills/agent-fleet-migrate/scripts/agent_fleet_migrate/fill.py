@@ -21,10 +21,10 @@ fill file example (YAML):
   files:
     /work/agents/_data/todos.yaml:
       task T-1:
-        status_history.0.by: alice@harbor
+        status_history.0.actor: alice@harbor
         blocked_reason: Waits for the new key
       "*":
-        status_history.by: alice@harbor
+        status_history.actor: alice@harbor
 """
 
 
