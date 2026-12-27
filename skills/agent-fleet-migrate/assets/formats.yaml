@@ -332,6 +332,14 @@ rules:
       start: time
       resets: time
       read_at: time
+      drift: budget_drift
+  budget_drift:
+    type: string
+    one_of:
+      - none
+      - moved
+      - early_reset
+      - mismatch
   budget_book:
     values: budget_alert
   budget_alert:

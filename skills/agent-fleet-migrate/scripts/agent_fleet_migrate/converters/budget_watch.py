@@ -9,6 +9,8 @@ from .. import documents, names, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "budget-watch"
+# Old drift states and their new names; a length that differs from the expected one is a mismatch.
+_DRIFTS = {"moved": "moved", "length": "mismatch"}
 _FAILED = re.compile(r"error-(\d+)")
 _OUTCOMES = frozenset({"delivered", "queued", "missing", "blocked"})
 
@@ -41,9 +43,9 @@ def convert(job: Job) -> Output:
 
 
 def _window(text: str, job: Job, where: str) -> dict[str, object]:
-    """Return a window as its own fields; old alerts joined the reading's time or a drift number to it."""
+    """Return a window as its own fields; old alerts joined the reading's time or a drift state to it."""
     parts = text.split("|")
-    drift = {"drift": float(parts.pop(0))} if times.parse(parts[0]) is None else {}
+    drift = {"drift": _DRIFTS[parts.pop(0)]} if parts[0] in _DRIFTS else {}
     stamps = [times.convert(part, job, f"{where}.window") for part in parts]
     job.notes.change("window-fields")
     if len(stamps) == 1:

@@ -77,7 +77,8 @@ class BudgetWatchTest(MigrateCase):
       a: {{window: '{WINDOW}', recipients: [alice, bob, carol], workers: [bob], {alert}}}
       b: {{window: '{WINDOW}|2026-05-02T12:00:00Z', recipients: [], {done}}}
       c: {{window: '2026-05-01T12:00:00Z', recipients: [], {unsent}}}
-      d: {{window: '3.5|{WINDOW}', recipients: [], {alert}}}
+      d: {{window: 'moved|{WINDOW}', recipients: [], {alert}}}
+      e: {{window: 'length|{WINDOW}', recipients: [], {alert}}}
     amount_markers:
       'STOP|{WINDOW}||None': {{day: '2026-05-01', window: '{WINDOW}'}}
       'AMOUNT|{WINDOW}|big|80.0': {{day: '2026-05-01', window: '{WINDOW}'}}
@@ -89,7 +90,7 @@ class BudgetWatchTest(MigrateCase):
         marker = {"day": "2026-05-01", "window": window, "alert_window": window}
         self.assertEqual(pool["amount_markers"], [{"type": "STOP", "scope": "", "line": None, **marker},
                                                   {"type": "AMOUNT", "scope": "big", "line": 80.0, **marker}])
-        first, second, third, fourth = pool["book"].values()
+        first, second, third, fourth, fifth = pool["book"].values()
         self.assertEqual(first["recipients"], [
             {"recipient": "alice@harbor", "outcome": "delivered", "exit_code": None},
             {"recipient": "bob@harbor", "outcome": "error", "exit_code": 12},
@@ -101,7 +102,8 @@ class BudgetWatchTest(MigrateCase):
                          ("delivered", {**window, "read_at": "2026-05-02T08:00:00-04:00"}))
         self.assertEqual((third["state"], third["window"]),
                          ("pending", {"read_at": NOON}))
-        self.assertEqual(fourth["window"], {**window, "drift": 3.5})
+        self.assertEqual([alert["window"] for alert in (fourth, fifth)],
+                         [{**window, "drift": "moved"}, {**window, "drift": "mismatch"}])
         self.assertFalse({"complete", "logged", "inbox", "outcomes"} & first.keys())
 
 
