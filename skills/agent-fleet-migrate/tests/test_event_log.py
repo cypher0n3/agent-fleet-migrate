@@ -114,7 +114,7 @@ WAKES = {
     "MISS 2 alice blocked:w1:p2: operator": event(
         "miss", ALICE, "about w1:p2", captain=ALICE, reason="blocked", count=2, rung="operator"),
     "CHECKED alice hourly-duties: minimum working agents reached": event(
-        "checked", ALICE, captain=ALICE, reason="routine_duties", outcome="min_working_reached"),
+        "checked", ALICE, captain=ALICE, reason="routine_duties", outcome="minimum_working"),
     "REVIEW-WAKE alice blocked:bob@reef x-1": event(
         "review_wake", ALICE, captain=ALICE, reason="blocked", agent="bob@reef", wake_id="x-1"),
     "REVIEW-WAKE alice work-pending x-1": event(

@@ -14,8 +14,8 @@ _LADDER = re.compile(r"(?:(?P<miss>MISS) (?P<count>\d+)|CHECKED|(?P<wake>REVIEW-
                      r"(?P<reason>[\w-]+(?::[\w.@:-]*[\w.@-])?)(?(wake) (?P<file>\S+)|: (?P<result>.+))")
 _RESULTS = {"rung": frozenset({"reprompt", "admiral", "operator"}),
             "outcome": frozenset({"board", "notional", "blocked_card", "motion", "quartermaster_line",
-                                 "min_working_reached"})}
-_RENAMED = {"minimum working agents reached": "min_working_reached"}
+                                 "minimum_working"})}
+_RENAMED = {"minimum working agents reached": "minimum_working"}
 _DEGRADED = re.compile(r"(?P<word>DEGRADED|RECOVERED) (?P<component>[^:;]+): (?P<condition>[^;]+)(?:; (?P<detail>.+))?")
 _CAUSES = {"quiet-hours": "quiet_hours", "quiet hours": "quiet_hours", "quiet hours, dropped": "quiet_hours_dropped",
            "rate limit": "rate_limit", "off": "desktop_off"}
