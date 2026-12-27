@@ -30,4 +30,5 @@ def convert(job: Job) -> Output:
 def _seat(seat: object) -> dict[str, object]:
     if isinstance(seat, dict):
         return seat
-    return {"pane": seat} if names.PANE.fullmatch(str(seat)) else {"name": seat}
+    pane = names.watched_pane(str(seat))
+    return {"pane": pane} if pane else {"name": seat}

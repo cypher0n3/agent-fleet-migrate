@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import groupby
 from pathlib import Path
 
 from .. import documents, evidence, names, times, yaml_lite
@@ -61,10 +62,10 @@ def _history(task: dict, job: Job, where: str) -> None:
     completed = task.pop("completed", None)
     if completed is not None:
         finished = {"status": "done", "at": times.convert(completed, job, f"{where}.completed")}
-        if not any(entry["status"] == "done" and entry["at"] == finished["at"] for entry in history):
-            history.append(finished)
+        history.append(finished)
         job.notes.change("completed-to-history")
     history.sort(key=lambda entry: times.parse(entry["at"]) or job.settings.now)
+    history = _one_completion(history, job, where)
     if not history or history[0]["status"] != "pending":
         history.insert(0, {"status": "pending", "at": _created(task, job, where)})
     if history[-1]["status"] != task["status"]:
@@ -75,6 +76,22 @@ def _history(task: dict, job: Job, where: str) -> None:
          **{key: entry[key] for key in ("historical", "recorded_at") if key in entry}}
         for number, entry in enumerate(history)]
     job.notes.change("status-history")
+
+
+def _one_completion(history: list[dict], job: Job, where: str) -> list[dict]:
+    """Return the history with one entry for each run of done entries; a run with several times is a gap."""
+    kept: list[dict] = []
+    for status, entries in groupby(history, key=lambda entry: entry["status"]):
+        run = list(entries)
+        found = list(dict.fromkeys(entry["at"] for entry in run))
+        if status != "done" or len(found) == 1:
+            kept += run[:1] if status == "done" else run
+            continue
+        at = times.missing(job, where, "completed", [{"value": item, "source": "recorded done time"} for item in found])
+        if at and at not in found:
+            job.notes.problem("not-a-recorded-done-time", f"{where}: {at}")
+        kept.append({**run[0], "at": at})
+    return kept
 
 
 def _created(task: dict, job: Job, where: str) -> str:

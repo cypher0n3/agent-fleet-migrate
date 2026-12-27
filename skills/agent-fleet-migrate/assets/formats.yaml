@@ -338,7 +338,6 @@ rules:
     one_of:
       - none
       - moved
-      - early_reset
       - mismatch
   budget_book:
     values: budget_alert

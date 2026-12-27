@@ -10,7 +10,7 @@ from .model import Job
 _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 _BARE = re.compile(_NAME)
 _ADDRESS = re.compile(f"{_NAME}@{_NAME}")
-PANE = re.compile(r"w\w+:p\w+")
+_PANE = re.compile(r"pane:(?P<marked>.+)|(?P<bare>w\w+:p\w+)")
 _NO_PANE = "outside herdr"
 _BUDGET_ID = re.compile(r"(?P<pool>.+?)-(?P<type>target|day-target|cap|ceiling|grant|hold|cost-hint|warn)-(?=\d{8}T)")
 MONITOR = "fleet-monitor"
@@ -85,6 +85,12 @@ def actor(job: Job, record: str, name: str, candidates: list[dict]) -> dict[str,
     """Return the fill file's agent as an identity record; empty while it is a gap."""
     value = job.value(record, name, candidates)
     return identity(value, job, f"{record}.{name}") if value else {}
+
+
+def watched_pane(text: str) -> str | None:
+    """Return the pane id of a watched seat with no name, which old files wrote as pane:ID; None for a name."""
+    match = _PANE.fullmatch(text)
+    return match and (match["marked"] or match["bare"])
 
 
 def pane(text: str | None) -> str | None:

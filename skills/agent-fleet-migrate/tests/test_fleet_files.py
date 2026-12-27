@@ -40,6 +40,14 @@ captains:
         self.assertEqual(seats["carol@harbor"]["watch"], {"state": "missing", "misses": 2})
         self.assertEqual(dict(result.notes.warnings), {("state-dropped", "unresolved_wakes"): 1})
 
+    def test_seat_with_no_name_is_left_to_the_monitor(self) -> None:
+        data, result = self.convert(STATE, """heartbeat: '2026-05-01T12:00:00Z'
+next_tick_due: '2026-05-01T12:01:00Z'
+captains: {alice: {misses: {'pane:wJ:p6': 1, carol: 2}}}
+""", given=STOPPED)
+        self.assertEqual(list(data["seats"]), ["carol@harbor"])
+        self.assertEqual(dict(result.notes.warnings), {("unnamed-seat-dropped", "pane:wJ:p6"): 1})
+
     def test_grants_come_from_the_event_log(self) -> None:
         self.put("fleet-monitor/harbor/event_log.yaml.bak-1-rotate", """
 - 2026-05-01T12:00:00Z GRANT-ADD a p 2 2026-07-01T00:00:00Z by operator
@@ -136,10 +144,10 @@ class HostFilesTest(MigrateCase):
                 self.assertEqual((data["kind"], data[key][0]["started_at"]), (f"agent-fleet-{name}", NOON))
 
     def test_hang_watch(self) -> None:
-        text = "alice:\n  - bob\n  - w1:p9\n  - {name: carol}\ncarol: []\n"
+        text = "alice:\n  - bob\n  - w1:p9\n  - pane:wJ:p6\n  - {name: carol}\ncarol: []\n"
         data, _ = self.convert("fleets/harbor/hang_watch.yaml", text)
         self.assertEqual(data["captains"], {
-            "alice": [{"name": "bob"}, {"pane": "w1:p9"}, {"name": "carol"}], "carol": []})
+            "alice": [{"name": "bob"}, {"pane": "w1:p9"}, {"pane": "wJ:p6"}, {"name": "carol"}], "carol": []})
 
     def test_check_in_result_is_left_for_the_next_check_in(self) -> None:
         result = self.scan(self.put("quartermaster/pace.yaml", "generated_at: '2026-05-01T12:00:00Z'\n"))[0]

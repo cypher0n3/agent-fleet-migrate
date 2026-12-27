@@ -52,10 +52,16 @@ def convert(job: Job) -> Output:
 
 
 def _seats(data: dict, job: Job) -> dict[str, dict]:
-    """Return one record per seat from the old anchors, watched agents, and miss counts."""
+    """Return one record per named seat from the old anchors, watched agents, and miss counts.
+
+    A seat with no name has no key in the new file, and the monitor finds it again from the hang watch list.
+    """
     seats: dict[str, dict] = {}
 
     def seat(name: str) -> dict:
+        if names.watched_pane(name):
+            job.notes.warn("unnamed-seat-dropped", name)
+            return {}
         return seats.setdefault(names.address(name, job, "seat"), {"state": "unknown", "unknown_cause": "unclassified"})
 
     for name, anchor in (data.get("seat_anchor") or {}).items():

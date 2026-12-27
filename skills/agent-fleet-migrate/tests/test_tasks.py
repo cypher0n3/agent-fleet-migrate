@@ -58,12 +58,29 @@ status_history:
         self.assertNotIn("completed", task)
         self.assertEqual(warnings, {})
 
-    def test_every_completion_time_is_kept(self) -> None:
-        done = "status_history:\n  - {status: done, at: '2026-05-02T12:00:00Z'}"
-        for completed, expected in (("2026-05-03T12:00:00Z", [SECOND, THIRD]), ("2026-05-02T12:00:00Z", [SECOND])):
-            with self.subTest(completed=completed):
-                task, _ = self.task(f"status: done\ncompleted: '{completed}'\n{done}")
-                self.assertEqual([entry["at"] for entry in task["status_history"][1:]], expected)
+    def test_two_completion_times_are_a_gap(self) -> None:
+        body = "status: done\ncompleted: '{}'\nstatus_history:\n  - {{status: done, at: '2026-05-02T12:00:00Z'}}"
+        task, _ = self.task(body.format("2026-05-02T12:00:00Z"))
+        self.assertEqual([entry["at"] for entry in task["status_history"]], [FIRST, SECOND])
+        body = body.format("2026-05-03T12:00:00Z")
+        self.assertEqual(self.gaps("todos.yaml", self.board(body))[("task a", "completed")], [SECOND, THIRD])
+        for given in (SECOND, THIRD):
+            with self.subTest(given=given):
+                task, _ = self.task(body, {"completed": given})
+                self.assertEqual([(entry["status"], entry["at"]) for entry in task["status_history"]],
+                                 [("pending", FIRST), ("done", given)])
+        fill = self.fill({}, {str(self.root / "todos.yaml"): {"*": {"completed": FIRST}}})
+        self.assertIn(("not-a-recorded-done-time", f"task a: {FIRST}"),
+                      self.problems("todos.yaml", self.board(body), fill=fill))
+
+    def test_task_finished_again_keeps_both_times(self) -> None:
+        task, _ = self.task("""status: done
+completed: '2026-05-03T12:00:00Z'
+status_history:
+  - {status: done, at: '2026-05-01T12:00:00Z'}
+  - {status: in_progress, at: '2026-05-02T12:00:00Z'}""")
+        self.assertEqual([entry["status"] for entry in task["status_history"]],
+                         ["pending", "done", "in_progress", "done"])
         task, _ = self.task("status: pending\ncompleted: '2026-05-02T12:00:00Z'", {"status_history.at": THIRD})
         self.assertEqual([entry["status"] for entry in task["status_history"]], ["pending", "done", "pending"])
 
