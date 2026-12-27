@@ -64,14 +64,10 @@ class Seats:
     def __init__(self, fleet: str, job: Job) -> None:
         known = policies(job)
         self.job, self.names = job, set(job.settings.evidence.notional_seats)
-        self.complete = fleet in known
-        for policy in known.values():
-            for path in _task_files(policy):
-                data = _load(path)
-                if data is None:
-                    self.complete = False
-                else:
-                    self.names |= notional_seats(data)
+        files = [_load(path) for policy in known.values() for path in _task_files(policy)]
+        self.complete = fleet in known and bool(files) and None not in files
+        for data in files:
+            self.names |= notional_seats(data or {})
 
     def running(self, seat: str) -> bool:
         """Return whether a seat's notional work is in progress; without every task file, an unlisted seat is a gap."""

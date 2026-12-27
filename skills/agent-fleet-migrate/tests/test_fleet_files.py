@@ -195,6 +195,11 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
         self.assertEqual(list(data["notional"]["p"]["seats"]), ["s1"])
 
+    def test_a_policy_that_names_no_task_file_leaves_notional_work_a_gap(self) -> None:
+        self.put(POLICY, "admiral: {name: alice}\nbudget: {pools: [{name: p}]}\n")
+        self.log("2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1")
+        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "in_progress")], ["true", "false"])
+
     def test_without_a_policy_the_window_length_is_a_gap(self) -> None:
         self.put(POLICY, "- not a policy\n")
         self.log("2026-05-01T12 METER p 2026-05-01T12:00:00Z ok used=1 "
