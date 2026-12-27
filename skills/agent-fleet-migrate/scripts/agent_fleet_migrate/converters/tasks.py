@@ -137,7 +137,7 @@ def _reasons(task: dict, job: Job, where: str) -> None:
 
 
 def _assignee(task: dict, job: Job, where: str) -> None:
-    """Give an assignee the one identity record of name, fleet, type, and TUI kind (P-06, R-FMT-028)."""
+    """Give an assignee the one identity record of name, fleet, type, and TUI (P-06, R-FMT-028)."""
     old = task.get("assignee")
     if old is None:
         return
@@ -156,5 +156,5 @@ def _assignee(task: dict, job: Job, where: str) -> None:
     if name is None:
         name = names.missing(job, where, "assignee.name", evidence.who(_about(task, job)))
     identity = names.identity(name, job, f"{where}.assignee", known) if name else {}
-    task["assignee"] = {**identity, **({"kind": given} if given in TUI_KINDS else {}),
+    task["assignee"] = {**identity, **({"tui": given} if given in TUI_KINDS else {}),
                         **{key: record[key] for key in ("requires_human_review",) if key in record}}

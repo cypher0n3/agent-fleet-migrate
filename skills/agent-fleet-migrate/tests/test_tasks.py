@@ -129,7 +129,7 @@ status_history:
             "{kind: human, name: Sam Doe}": {"name": "Sam Doe", "fleet": "harbor", "type": "human"},
             "{kind: agent, agent_type: reviewer, requires_human_review: true}": {
                 **ALICE, "type": "reviewer", "requires_human_review": True},
-            "{kind: agent, name: alice, agent_type: codex}": {**ALICE, "kind": "codex"},
+            "{kind: agent, name: alice, agent_type: codex}": {**ALICE, "tui": "codex"},
             "{kind: agent, agent_type: bob}": {**ALICE, "name": "bob"},
             "{kind: agent, name: alice, agent_type: reviewer}": {**ALICE, "type": "reviewer"},
             "{kind: agent, name: alice, agent_type: watcher}": {**ALICE, "type": "watcher"},

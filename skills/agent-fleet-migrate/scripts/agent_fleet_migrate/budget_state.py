@@ -229,7 +229,8 @@ def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[st
 
 def _seat(match: re.Match[str], pools: Pools, job: Job) -> dict[str, object]:
     at = times.parse(match["at"])
-    return {**{key: match[key] for key in ("kind", "model", "effort")}, "started_at": times.written(at, job),
+    return {"tui": match["kind"], "model": match["model"], "effort": match["effort"],
+            "started_at": times.written(at, job),
             "used": number(match["used"]),
             "resets": pools.resets(match["pool"], at, job, f"notional seat {match['seat']}")}
 

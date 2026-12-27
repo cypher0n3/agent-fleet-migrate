@@ -180,8 +180,9 @@ rules:
       fleet: filled
       type: filled
     optional:
-      kind: filled
+      tui: filled
     removed:
+      - kind
       - migrated
   refs:
     type: list
@@ -213,6 +214,15 @@ rules:
       state: code
     optional:
       since: time
+      tui: filled
+      anchor: anchor
+    removed:
+      - kind
+  anchor:
+    optional:
+      tui: filled
+    removed:
+      - kind
   grants:
     values: grant
   grant:
@@ -310,7 +320,7 @@ rules:
     values: notional_seat
   notional_seat:
     required:
-      kind: filled
+      tui: filled
       model: filled
       effort: filled
       started_at: time

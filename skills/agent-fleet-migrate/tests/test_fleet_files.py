@@ -41,7 +41,11 @@ captains:
         self.assertEqual(data["daemon"]["state"], "stopped")
         seats = data["seats"]
         self.assertEqual(seats["alice@harbor"]["session"], {"state": "known", "id": "s-1"})
-        self.assertEqual(seats["alice@harbor"]["anchor"]["pane_id"], "w1:p1")
+        self.assertEqual(seats["alice@harbor"]["anchor"], {
+            "server_instance": "1", "pane_id": "w1:p1", "tui": "claude", "session": "s-1"})
+        self.assertEqual([seats[f"{name}@harbor"].get("tui") for name in ("alice", "bob", "carol")],
+                         ["claude", "codex", None])
+        self.assertNotIn("kind", {key for seat in seats.values() for key in (*seat, *seat.get("anchor", {}))})
         bob = seats["bob@harbor"]
         self.assertEqual((bob["session"]["state"], bob["output_hash"], bob["since"], bob["watch"]["state"]),
                          ("unknown", "ab", NOON, "watched"))
@@ -186,7 +190,7 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         pool = pools["p"]
         start = {"started_at": "2026-05-01T06:00:00-04:00", "used": 1, "resets": NOON}
         self.assertEqual(pool["burn_check"], start)
-        self.assertEqual(pool["seats"]["s1"], {"kind": "claude", "model": "big", "effort": "high", **start})
+        self.assertEqual(pool["seats"]["s1"], {"tui": "claude", "model": "big", "effort": "high", **start})
         self.assertEqual(list(pool["seats"]), ["s1", "s2"])
         self.assertEqual(pool["burn"], {"big": {"high": list(range(2, 12))}})
         self.assertEqual(self.scan(path, fill=fill)[0].after, after)  # the policy and its task file are not named

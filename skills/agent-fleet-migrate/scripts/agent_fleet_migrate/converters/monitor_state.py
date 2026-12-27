@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import budget_state, evidence, names, note_state, old_log, times, yaml_lite
+from .. import budget_state, documents, evidence, names, note_state, old_log, times, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "monitor-state"
-_ANCHOR = ("server_instance", "pane_id", "terminal_id", "kind", "cwd", "session")
+_ANCHOR = ("server_instance", "pane_id", "terminal_id", "tui", "cwd", "session")
 _DROPPED = ("unresolved_wakes", "pending_wake", "outcome_checks", "missing_captains", "captain_missing", "episodes")
 
 
@@ -69,14 +69,15 @@ def _seats(data: dict, lines: list[old_log.Line], job: Job) -> dict[str, dict]:
         return seats.setdefault(address, {"state": "unknown", "unknown_cause": "unclassified"})
 
     for name, anchor in (data.get("seat_anchor") or {}).items():
+        documents.renamed(anchor, "kind", "tui")
         session = anchor.get("session")
         seat(name).update({
-            "pane": anchor["pane_id"], "kind": anchor["kind"],
+            "pane": anchor["pane_id"], "tui": anchor["tui"],
             "anchor": {key: anchor[key] for key in _ANCHOR if key in anchor},
             "session": {"state": "known", "id": session} if session else {"state": "unknown", "id": None}})
     for captain in (data.get("captains") or {}).values():
         for name, agent in (captain.get("agents") or {}).items():
-            seat(name).update({"pane": agent["pane"], "kind": agent["kind"], "output_hash": agent["hash"],
+            seat(name).update({"pane": agent["pane"], "tui": agent["kind"], "output_hash": agent["hash"],
                                "since": times.convert_epoch(agent["since"], job, f"seat {name}"),
                                "watch": {"state": "watched", "misses": 0}})
         for name, misses in (captain.get("misses") or {}).items():
