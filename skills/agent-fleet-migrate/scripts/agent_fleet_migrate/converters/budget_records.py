@@ -28,7 +28,7 @@ def convert(job: Job) -> Output:
         for key in ("id", "supersedes"):
             if key in record:
                 record[key] = names.budget_id(record[key], job)
-        documents.renamed(record, "kind", "type")
+        documents.renamed(record, "kind", "type", job)
         record["type"] = names.snake(record["type"])
         for key in ("set_at", "until"):
             times.convert_field(record, key, job, where)

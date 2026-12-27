@@ -59,12 +59,12 @@ def _entry(entry: dict, job: Job) -> None:
     where = f"entry {entry.get('id')}"
     for key in ("created", "recorded_at"):
         times.convert_field(entry, key, job, where)
-    documents.renamed(entry, "kind", "type")
+    documents.renamed(entry, "kind", "type", job)
     names.convert_field(entry, "agent", job, where)
     refs.convert_field(entry, "refs", job)
     for number, item in enumerate(entry.get("appends", [])):
         times.convert_field(item, "at", job, f"{where} append")
-        documents.renamed(item, "kind", "type")
+        documents.renamed(item, "kind", "type", job)
         names.convert_field(item, "by", job, f"{where} append")
         if "by" not in item:
             item["by"] = names.missing(job, where, f"appends.{number}.by", evidence.given(entry.get("agent"), "agent"))

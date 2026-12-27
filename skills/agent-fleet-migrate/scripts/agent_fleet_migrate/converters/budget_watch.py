@@ -77,7 +77,7 @@ def _marker(key: str, marker: dict, windows: Windows, pool: str) -> dict[str, ob
 
 
 def _alert(alert: dict, job: Job, where: str) -> None:
-    documents.renamed(alert, "kind", "type")
+    documents.renamed(alert, "kind", "type", job)
     alert["window"] = _window(alert["window"], job, where)
     outcomes = alert.pop("outcomes")
     told = [*alert["recipients"], *(name for name in outcomes if name not in alert["recipients"])]

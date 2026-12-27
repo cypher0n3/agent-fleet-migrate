@@ -36,7 +36,7 @@ def convert(job: Job) -> Output:
         meta["created"] = times.missing(job, "meta", "created", times.file_time(job))
     documents.refill(meta, {**meta, "updated": times.now(job)})
     if isinstance(data.get("config"), dict):
-        documents.renamed(data["config"], "ref_kinds", "ref_types")
+        documents.renamed(data["config"], "ref_kinds", "ref_types", job)
     for task in data["todos"]:
         _task(task, job)
     return Output(yaml_lite.dumps(documents.with_first(data, {**header(KIND), "meta": meta})), job.source.path)
@@ -48,7 +48,7 @@ def _task(task: dict, job: Job) -> None:
     for key in ("created", "recorded_at"):
         times.convert_field(task, key, job, where)
     for ref in task.get("refs") or []:
-        documents.renamed(ref, "kind", "type")
+        documents.renamed(ref, "kind", "type", job)
     _assignee(task, job, where)
     _history(task, job, where)
     _claim(task, job, where)

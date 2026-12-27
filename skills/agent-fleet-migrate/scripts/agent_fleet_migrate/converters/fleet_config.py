@@ -30,7 +30,7 @@ def convert(job: Job) -> Output:
     if path.name == KINDS_FILE:
         job.notes.problem("kinds-without-configuration")
         return Output("", path)
-    documents.renamed(data, "kinds", "tuis")
+    documents.renamed(data, "kinds", "tuis", job)
     absorbed = {file: file.read_bytes() for file in _kinds_files(path)}
     for file, content in absorbed.items():
         _merge(data, yaml_lite.loads(content.decode("utf-8-sig"))["agent_kinds"], job, file)
@@ -38,7 +38,7 @@ def convert(job: Job) -> Output:
         roles.rename_each(fleet.get("agents"), job)
         for entry in (fleet.get("agents") or {}).values():
             if isinstance(entry, dict):
-                documents.renamed(entry, "kind", "tui")
+                documents.renamed(entry, "kind", "tui", job)
         meta = fleet.get("meta")
         if isinstance(meta, dict) and str(meta.get("pin_owner")).casefold() == "lead":
             meta["pin_owner"] = "captain"

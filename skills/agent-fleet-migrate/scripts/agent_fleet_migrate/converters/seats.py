@@ -28,7 +28,7 @@ def convert(kind: str) -> Callable[[Job], Output]:
         for seat in data["seats"]:
             times.convert_field(seat, "started_at", job, f"seat {seat['agent']}")
         if kind == TEMP_AGENTS:
-            documents.renamed(data, "seats", "agents")
+            documents.renamed(data, "seats", "agents", job)
         job.notes.change("header")
         return Output(yaml_lite.dumps(documents.with_first(data, header(kind))), job.source.path)
     return converted

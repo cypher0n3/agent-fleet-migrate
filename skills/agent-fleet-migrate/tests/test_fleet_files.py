@@ -201,6 +201,13 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
         self.assertEqual(list(data["notional"]["p"]["seats"]), ["s1"])
 
+    def test_a_task_status_that_is_no_status_is_a_problem(self) -> None:
+        self.log("2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1")
+        path = self.root / STATE
+        fill = self.fill({}, {str(path): {"*": {**STOPPED, "resets": NOON, "task_status": "in-progress"}}})
+        self.assertIn(("unknown-status", "notional seat s1: in-progress"),
+                      self.problems(STATE, "captains: {}\n", fill=fill))
+
     def test_a_policy_that_names_no_task_file_leaves_notional_work_a_gap(self) -> None:
         self.put(POLICY, "admiral: {name: alice}\nbudget: {pools: [{name: p}]}\n")
         self.log("2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1")
@@ -213,7 +220,7 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         path = self.put(STATE, "captains: {}\n")
         fill = self.fill({}, {str(path): {"*": {**STOPPED, "resets": NOON}}})
         for statuses, seats, first in ((("blocked", "in_review", "in_progress"), ["s0", "s1", "s2"], 1),
-                                       (("done", "blocked", "blocked"), ["s1", "s2"], 1),
+                                       (("done", "blocked", "blocked"), ["s1", "s2"], None),
                                        (("done", "pending", "done"), [], None)):
             self.put("agents/_data/todos.yaml", "todos:\n" + "".join(
                 f"  - {{id: t{number}, status: {status}, tags: [notional], assignee: s{number}}}\n"
@@ -489,8 +496,8 @@ backends: {registry: /home/user/.config/fleet-monitor/harbor/backends.yaml}
         for backends in ("{registry: /srv/backends.yaml}", "{limit: 1}"):
             data, _ = self.convert("fleets/harbor/policy.yaml", f"backends: {backends}\n")
             self.assertNotIn("agent-fleet/", str(data["backends"]))
-        self.assertEqual(self.problems("fleets/harbor/policy.yaml", "leads: []\ncaptains: []\n"),
-                         [("old-and-new-key", "leads and captains")])
+        self.assertEqual(self.problems("fleets/harbor/policy.yaml", "leads: [a]\ncaptains: []\n"),
+                         [("rename-conflict", "leads: ['a'], captains: []")])
 
 
 class ConfigurationTest(MigrateCase):
@@ -512,6 +519,14 @@ class ConfigurationTest(MigrateCase):
         data = yaml_lite.loads(after)
         self.assertEqual((data["tuis"], data["agents"]), ({"sail": {"command": "sail"}}, {"alice": {"tui": "codex"}}))
         self.assertIn("tui: codex  # for now", after)
+
+    def test_a_key_under_both_names(self) -> None:
+        entry = "agents:\n  alice:\n    # old\n    kind: codex  # for now\n    # new\n    tui: {}  # kept\n"
+        path = self.put("agents/fleet-config.yaml", entry.format("codex"))
+        after = self.scan(path)[0].after.decode("utf-8")
+        self.assertTrue(after.endswith("    # old\n    # new\n    tui: codex  # kept  # for now\n"), after)
+        self.assertEqual(self.problems("agents/fleet-config.yaml", entry.format("claude")),
+                         [("rename-conflict", "kind: codex, tui: claude")])
 
     def test_kinds_file_is_merged_and_removed(self) -> None:
         kinds = self.put("agent-kinds.yaml", "agent_kinds:\n  oar: {command: oar}\n")

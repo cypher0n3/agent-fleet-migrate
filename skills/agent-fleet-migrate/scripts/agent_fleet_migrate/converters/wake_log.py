@@ -67,9 +67,7 @@ def convert(job: Job) -> Output:
 def _entry(entry: dict, job: Job, index: int) -> dict:
     where = f"entry {index}"
     for old, new in (("lead", "captain"), ("time", "at")):
-        if old in entry:
-            documents.renamed(entry, old, new)
-            job.notes.change("field-renamed", f"{old} to {new}")
+        documents.renamed(entry, old, new, job)
     times.convert_field(entry, "at", job, where)
     names.convert_field(entry, "captain", job, where)
     if "wake_id" in entry:

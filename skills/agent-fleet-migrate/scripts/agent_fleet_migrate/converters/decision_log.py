@@ -193,7 +193,7 @@ def _resolution(card: dict, job: Job, where: str) -> list[dict]:
         job.notes.problem("answer-was-cleared", where)
     if closed is not None:
         times.convert_field(closed, "at", job, f"{where}.closed")
-        documents.renamed(closed, "reason", "note")
+        documents.renamed(closed, "reason", "note", job)
         changes.append({"status": card["status"], "at": closed["at"],
                         "who": evidence.given(card.get("requester"), "requester")})
         job.notes.change("closing-fields")

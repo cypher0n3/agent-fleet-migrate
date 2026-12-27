@@ -13,17 +13,11 @@ _ROLES = {"lead": "captain", "coordinator": "quartermaster"}
 
 
 def rename(record: object, job: Job) -> None:
-    """Rename one mapping's old role keys and its role value in place; a key given in both forms is a problem."""
+    """Rename one mapping's old role keys and its role value in place."""
     if not isinstance(record, dict):
         return
     for old, new in _KEYS.items():
-        if old not in record:
-            continue
-        if new in record:
-            job.notes.problem("old-and-new-key", f"{old} and {new}")
-            continue
-        documents.renamed(record, old, new)
-        job.notes.change("role-name", f"{old} to {new}")
+        documents.renamed(record, old, new, job)
     role = record.get("role")
     if isinstance(role, str) and role.casefold() in _ROLES:
         record["role"] = _ROLES[role.casefold()]

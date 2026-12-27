@@ -69,7 +69,7 @@ def _seats(data: dict, lines: list[old_log.Line], job: Job) -> dict[str, dict]:
         return seats.setdefault(address, {"state": "unknown", "unknown_cause": "unclassified"})
 
     for name, anchor in (data.get("seat_anchor") or {}).items():
-        documents.renamed(anchor, "kind", "tui")
+        documents.renamed(anchor, "kind", "tui", job)
         session = anchor.get("session")
         seat(name).update({
             "pane": anchor["pane_id"], "tui": anchor["tui"],

@@ -78,6 +78,8 @@ class Seats:
             return self.seats.get(seat)
         given = self.job.value(f"notional seat {seat}", "task_status", [
             {"value": value, "source": "status of its notional task"} for value in (*STARTED, "done")], CHECKED)
+        if given not in (None, "done", *STARTED):
+            self.job.notes.problem("unknown-status", f"notional seat {seat}: {given}")
         return STARTED.get(str(given))
 
 
