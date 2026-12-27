@@ -94,7 +94,7 @@ class CliTest(MigrateCase):
         self.assertEqual((status, error), (0, ""))
         first, second = yaml_lite.load(self.board)["todos"]
         self.assertEqual((first["created"], first["assignee"]["type"]), ("2026-05-01T21:00:00+09:00", "pilot"))
-        self.assertEqual(second["assignee"], {"name": "al", "fleet": "reef"})
+        self.assertEqual(second["assignee"], {"name": "al", "fleet": "reef", "migrated": True})
         for bad in (("--name", "al"), ("--name", "al=b"), ("--timezone", "No/Where"), ("--timezone", "../x")):
             with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.run_cli("plan", *bad, self.fleet)

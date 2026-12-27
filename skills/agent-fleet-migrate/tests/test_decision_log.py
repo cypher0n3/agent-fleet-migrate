@@ -75,9 +75,10 @@ class DecisionLogTest(MigrateCase):
         due = "2026-05-02T08:00:00-04:00"
         self.assertEqual((first["status"], first["type"], first["blocking"]), ("interim", "decision", False))
         self.assertEqual(first["interim"], {
-            "option": "A", "reason": "Old silent default, past its deadline: A, the north port", "at": due})
-        self.assertEqual(first["history"], [{**opened, "by": {"name": "alice", "fleet": "harbor"}},
-                                            {"status": "interim", "at": due}])
+            "option": "A", "reason": "Old silent default, past its deadline: A, the north port", "at": due,
+            "migrated": True})
+        self.assertEqual(first["history"], [{**opened, "by": {
+            "name": "alice", "fleet": "harbor", "migrated": True}}, {"status": "interim", "at": due}])
         self.assertEqual((first["requester"], first["owner"]), ("alice@harbor", "operator@harbor"))
         self.assertEqual(first["blocks"], [{"kind": "task", "id": "T-1"}, {"kind": "other", "id": "the launch"}])
         self.assertEqual(first["option_history"][0]["at"], "2026-05-01T09:00:00-04:00")
@@ -93,8 +94,8 @@ class DecisionLogTest(MigrateCase):
             opened, {"status": "answered", "at": "2026-05-01T10:00:01-04:00", "by": {
                 "name": "operator", "fleet": "harbor", "type": "human"}},
             {"status": "superseded", "at": closed}])
-        self.assertEqual(second["closed"], {"note": "Replaced", "superseded_by": "AA", "at": closed})
-        self.assertEqual((first["supersedes"], "supersedes" in second), (["B"], False))
+        self.assertEqual(second["closed"], {"note": "Replaced", "at": closed})
+        self.assertEqual((first["supersedes"], second["superseded_by"]), (["B"], "AA"))
         self.assertEqual(second["archived_at"], "2026-06-01T08:00:00-04:00")
         self.assertEqual(second["revisions"][0]["recorded_by"], {"pane": "w1:p2", "agent": "alice@harbor"})
         self.assertEqual(second["revisions"][0]["evidence"]["where"], {"kind": "pane", "ref": "w1:p2"})

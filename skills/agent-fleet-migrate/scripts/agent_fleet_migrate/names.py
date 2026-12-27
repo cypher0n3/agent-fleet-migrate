@@ -51,9 +51,10 @@ def address(text: object, job: Job, where: str) -> str:
 
 
 def identity(text: object, job: Job, where: str) -> dict[str, str]:
-    """Return text as an identity record; the old formats hold no type, so only the operator, a person, has one."""
+    """Return text as an identity record; a type that the old formats did not hold is marked as migrated."""
     name, _, fleet = address(text, job, where).partition("@")
-    return {"name": name, "fleet": fleet, **({"type": "human"} if name.casefold() == "operator" else {})}
+    extra = {"type": "human"} if name.casefold() == "operator" else {"migrated": True}
+    return {"name": name, "fleet": fleet, **extra}
 
 
 def snake(code: str) -> str:

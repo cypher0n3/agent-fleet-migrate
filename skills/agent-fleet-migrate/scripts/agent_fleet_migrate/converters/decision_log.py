@@ -69,7 +69,7 @@ def _link_replacements(cards: list[dict], job: Job) -> None:
     """Give each replacement card the letters of the cards that it supersedes."""
     known = {card["letter"]: card for card in cards}
     for card in cards:
-        letter = (card.get("closed") or {}).get("superseded_by")
+        letter = card.get("superseded_by")
         if letter in known:
             known[letter].setdefault("supersedes", []).append(card["letter"])
         elif letter:
@@ -112,7 +112,8 @@ def _default(card: dict, job: Job, where: str) -> None:
     known = {option["id"] for option in card.get("options", [])}
     option = {"option": match[1]} if match and match[1] in known else {}
     card["status"] = "interim"
-    card["interim"] = {**option, "reason": f"Old silent default, past its deadline: {default['text']}", "at": at}
+    card["interim"] = {**option, "reason": f"Old silent default, past its deadline: {default['text']}", "at": at,
+                       "migrated": True}
     card["history"].append({"status": "interim", "at": at})
     job.notes.warn("silent-default-to-interim", where)
 
@@ -129,6 +130,8 @@ def _resolution(card: dict, job: Job, where: str) -> None:
     if closed is not None:
         times.convert_field(closed, "at", job, f"{where}.closed")
         documents.renamed(closed, "reason", "note")
+        if "superseded_by" in closed:
+            card["superseded_by"] = closed.pop("superseded_by")
         card["history"].append({"status": card["status"], "at": closed["at"]})
         job.notes.change("closing-fields")
 

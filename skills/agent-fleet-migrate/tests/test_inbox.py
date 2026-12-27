@@ -91,17 +91,18 @@ class AlertTest(MigrateCase):
             "schema": 1, "kind": "agent-fleet-message", "message_kind": "alert",
             "id": "20260501T080000-0400", "key": "budget:STOP:1f",
             "class": "budget", "state": "open", "opened_at": opened, "closed_at": None,
-            "from": "fleet-monitor@harbor", "to": "alice@harbor", "text": "Too fast\n"})
-        self.assertEqual(result.target.name, "20260501T080000-0400.yaml")
+            "from": "fleet-monitor@harbor", "to": "alice@harbor"})
+        self.assertEqual(inbox.split(result.after.decode("utf-8"))[1], "Too fast\n")
+        self.assertEqual(result.target.name, "20260501T080000-0400.md")
         self.put(f"{BOX}/{result.target.name}", result.after.decode("utf-8"))
         result.path.unlink()
         self.assertEqual([item.state for item in self.scan()], ["current"])
 
     def test_closed_alert(self) -> None:
         name = f"{BOX}/read/daemon-stale_harbor_20260501T120000Z.md.closed"
-        data, _ = self.convert(name, "Key: daemon-stale:harbor\nStale\nRECOVERED 20260501T130000Z\n")
-        self.assertEqual((data["class"], data["state"], data["closed_at"], data["text"]),
-                         ("daemon_stale", "closed", "2026-05-01T09:00:00-04:00", "Stale\n"))
+        data, result = self.convert(name, "Key: daemon-stale:harbor\nStale\nRECOVERED 20260501T130000Z\n")
+        self.assertEqual((data["class"], data["state"], data["closed_at"], result.after.endswith(b"---\nStale\n")),
+                         ("daemon_stale", "closed", "2026-05-01T09:00:00-04:00", True))
         data, result = self.convert(name, "Key: daemon-stale:harbor\nStale\n")
         self.assertEqual(data["closed_at"], FILE_TIME)
         self.assertIn(("close-time-unknown", ""), result.notes.warnings)

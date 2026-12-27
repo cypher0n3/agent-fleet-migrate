@@ -112,7 +112,7 @@ def _assignee(task: dict, job: Job, where: str) -> None:
     given = old.get("agent_type")
     record: dict[str, object] = names.identity(old["name"], job, f"{where}.assignee") if "name" in old else {}
     if given in job.settings.agent_types:
-        record["type"] = given
+        record = {**{key: value for key, value in record.items() if key != "migrated"}, "type": given}
     elif given in TUI_KINDS:
         record["kind"] = given
         job.notes.warn("agent-type-was-a-tui-kind", f"{where}: {given}")

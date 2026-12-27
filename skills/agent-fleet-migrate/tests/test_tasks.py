@@ -62,7 +62,7 @@ status_history:
         task, warnings = self.task("status: in_progress\nclaimed_by: alice")
         self.assertEqual(task["status_history"], [
             {"status": "in_progress", "at": MIGRATED, "historical": True, "recorded_at": MIGRATED}])
-        self.assertEqual(task["claim"], {"by": {"name": "alice", "fleet": "harbor"}, "at": MIGRATED})
+        self.assertEqual(task["claim"], {"by": {"name": "alice", "fleet": "harbor", "migrated": True}, "at": MIGRATED})
         self.assertIn(("status-time-unknown", "task a"), warnings)
 
     def test_claim_outside_progress_is_dropped(self) -> None:
@@ -84,13 +84,14 @@ status_history:
 
     def test_assignees(self) -> None:
         cases = {
-            "alice": {"name": "alice", "fleet": "harbor"},
+            "alice": {"name": "alice", "fleet": "harbor", "migrated": True},
             "{kind: human, name: Sam Doe}": {"name": "Sam Doe", "type": "human"},
             "{kind: agent, agent_type: coder, requires_human_review: true}": {
                 "type": "coder", "requires_human_review": True},
-            "{kind: agent, name: alice, agent_type: codex}": {"name": "alice", "fleet": "harbor", "kind": "codex"},
-            "{kind: agent, agent_type: bob}": {"name": "bob", "fleet": "harbor"},
-            "{kind: agent, name: alice}": {"name": "alice", "fleet": "harbor"},
+            "{kind: agent, name: alice, agent_type: codex}": {"name": "alice", "fleet": "harbor", "migrated": True,
+                                                              "kind": "codex"},
+            "{kind: agent, agent_type: bob}": {"name": "bob", "fleet": "harbor", "migrated": True},
+            "{kind: agent, name: alice}": {"name": "alice", "fleet": "harbor", "migrated": True},
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -99,3 +100,5 @@ status_history:
         self.assertIn(("agent-type-was-a-name", "task a: bob"), warnings)
         task, _ = self.task("assignee: {kind: agent, agent_type: bob}", agent_types=frozenset({"bob"}))
         self.assertEqual(task["assignee"], {"type": "bob"})
+        task, _ = self.task("assignee: {kind: agent, name: alice, agent_type: coder}")
+        self.assertEqual(task["assignee"], {"name": "alice", "fleet": "harbor", "type": "coder"})

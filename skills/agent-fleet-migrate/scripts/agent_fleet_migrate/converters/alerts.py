@@ -11,28 +11,26 @@ from .inbox import in_inbox, owner
 
 KIND = "alert"
 _NAME = re.compile(r".+_(?P<opened>\d{8}T\d{6}Z)\.md(?P<closed>\.closed)?")
-_NEW_NAME = re.compile(r"\d{8}T\d{6}[+-]\d{4}(?:-\d+)?\.yaml")
 _TEXT = re.compile(r"Key: (?P<key>[^\n]+)\n(?P<text>.*)", re.DOTALL)
 _RECOVERED = re.compile(r"(?P<text>.*?)(?:RECOVERED (?P<at>\d{8}T\d{6}Z)\n)+", re.DOTALL)
 
 
 def claims(path: Path) -> bool:
-    """Return whether path is an alert, old or new."""
-    return in_inbox(path) and any(form.fullmatch(path.name) for form in (_NAME, _NEW_NAME))
+    """Return whether path is an old alert; a new one is an inbox message like any other."""
+    return in_inbox(path) and _NAME.fullmatch(path.name) is not None
 
 
-def parse(text: str) -> object:
-    """Return a new alert's fields; an old alert is not YAML and has none."""
-    return None if text.startswith("Key: ") else yaml_lite.loads(text)
+def parse(_text: str) -> None:
+    """Return None: an old alert holds no fields."""
 
 
-def matches(path: Path, data: object) -> bool:
-    """Return whether path is an old alert that starts with its key line."""
-    return claims(path) and data is None
+def matches(path: Path, _data: object) -> bool:
+    """Return whether path is an old alert."""
+    return claims(path)
 
 
 def convert(job: Job) -> Output:
-    """Return the alert as one YAML record in a file named for its id."""
+    """Return the alert as a message whose body is its text, in a file named for its id."""
     path = job.source.path
     name, body = _NAME.fullmatch(path.name), _TEXT.fullmatch(job.source.text)
     if name is None or body is None:
@@ -49,7 +47,7 @@ def convert(job: Job) -> Output:
     record = {**header("message"), "message_kind": KIND,
               "id": new_id, "key": body["key"], "class": names.snake(body["key"].partition(":")[0]),
               "state": "closed" if name["closed"] else "open", "opened_at": opened, "closed_at": closed,
-              "from": names.address(names.MONITOR, job, "from"), "to": owner(job),
-              "text": ended["text"] if ended else body["text"]}
+              "from": names.address(names.MONITOR, job, "from"), "to": owner(job)}
+    text = ended["text"] if ended else body["text"]
     job.notes.change("alert-record")
-    return Output(yaml_lite.dumps(record), path.with_name(f"{new_id}.yaml"))
+    return Output(f"---\n{yaml_lite.dumps(record)}---\n{text}", path.with_name(f"{new_id}.md"))
