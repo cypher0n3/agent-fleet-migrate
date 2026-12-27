@@ -16,6 +16,8 @@ OLD_FOLDER = "config/fleet-monitor/harbor"
 NEW_FOLDER = "config/agent-fleet/fleets/harbor"
 POLICY = f"{NEW_FOLDER}/policy.yaml"
 
+STATUSES = ["in_progress", "in_review", "blocked", "done"]
+
 
 class MonitorStateTest(MigrateCase):
     def setUp(self) -> None:
@@ -189,16 +191,33 @@ captains: {alice: {misses: {'pane:wJ:p6': 1}, agents: {'pane:wJ:p6': {pane: 'wJ:
         self.assertEqual(pool["burn"], {"big": {"high": list(range(2, 12))}})
         self.assertEqual(self.scan(path, fill=fill)[0].after, after)  # the policy and its task file are not named
         tasks.unlink()
-        given = {**STOPPED, "in_progress": "false"}
-        fill = self.fill({}, {str(path): {"*": given, "notional seat s1": {"in_progress": "true"}}})
-        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "in_progress")], ["true", "false"])
+        given = {**STOPPED, "task_status": "done"}
+        fill = self.fill({}, {str(path): {"*": given, "notional seat s1": {"task_status": "blocked"}}})
+        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "task_status")], STATUSES)
         data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
         self.assertEqual(list(data["notional"]["p"]["seats"]), ["s1"])
 
     def test_a_policy_that_names_no_task_file_leaves_notional_work_a_gap(self) -> None:
         self.put(POLICY, "admiral: {name: alice}\nbudget: {pools: [{name: p}]}\n")
         self.log("2026-05-01T10 NOTIONAL-START p s1 claude big high 2026-05-01T10:00:00Z used=1")
-        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "in_progress")], ["true", "false"])
+        self.assertEqual(self.gaps(STATE, "captains: {}\n")[("notional seat s1", "task_status")], STATUSES)
+
+    def test_paused_notional_work_keeps_its_record(self) -> None:
+        self.put(POLICY, f"captains: [{{name: alice, work_area: '{self.root}'}}]\nbudget: {{pools: [{{name: p}}]}}\n")
+        self.log(*(f"2026-05-01T1{hour} NOTIONAL-START p s{hour} claude big high 2026-05-01T1{hour}:00:00Z used={hour}"
+                   for hour in range(3)))
+        path = self.put(STATE, "captains: {}\n")
+        fill = self.fill({}, {str(path): {"*": {**STOPPED, "resets": NOON}}})
+        for statuses, seats, first in ((("blocked", "in_review", "in_progress"), ["s0", "s1", "s2"], 1),
+                                       (("done", "blocked", "blocked"), ["s1", "s2"], 1),
+                                       (("done", "pending", "done"), [], None)):
+            self.put("agents/_data/todos.yaml", "todos:\n" + "".join(
+                f"  - {{id: t{number}, status: {status}, tags: [notional], assignee: s{number}}}\n"
+                for number, status in enumerate(statuses)))
+            pool = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))["notional"].get("p", {})
+            with self.subTest(statuses=statuses):
+                self.assertEqual(list(pool.get("seats", {})), seats)
+                self.assertEqual((pool.get("burn_check") or {}).get("used"), first)
 
     def test_without_a_policy_the_window_length_is_a_gap(self) -> None:
         self.put(POLICY, "- not a policy\n")

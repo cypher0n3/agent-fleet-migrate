@@ -11,6 +11,7 @@ from . import times
 
 LIMIT = 3
 ROLE_TYPES = frozenset({"captain", "admiral", "watcher"})  # roles that are agent types without a definition
+STARTED = {"in_progress": True, "in_review": True, "blocked": False}  # task statuses, and whether the work runs
 _OLD_ROLES = {"lead": "captain"}
 SOURCES = ("work log", "event log", "inbox")
 _BY = re.compile(r" by (\S+)")
@@ -39,7 +40,7 @@ class Evidence:
     watched: list[dict[str, str]] = field(default_factory=list)  # the hang watch's names, as candidates
     policies: dict[str, dict] = field(default_factory=dict)  # by fleet, which names the policy's folder
     note_levels: dict[str, str] = field(default_factory=dict)  # of each agent note, by its card's key
-    notional_seats: set[str] = field(default_factory=set)  # with notional work in progress
+    notional_seats: dict[str, bool] = field(default_factory=dict)  # as notional_seats() returns them
     wake_lifetime: int = 3600  # seconds; the old default, unless a policy sets another
 
     def read(self, kind: str, path: Path, text: str, data: object) -> None:
@@ -75,7 +76,7 @@ class Evidence:
                 self.note_levels[card["key"]] = level[1]
 
     def _tasks(self, data: dict) -> None:
-        self.notional_seats |= notional_seats(data)
+        merge_seats(self.notional_seats, notional_seats(data))
 
     def _work_log(self, path: Path, data: dict) -> None:
         for entry in data["entries"]:
@@ -115,15 +116,25 @@ class Evidence:
         return self.agents.get(address) or self.agents.get(address.partition("@")[0]) or {}
 
 
-def notional_seats(data: dict) -> set[str]:
-    """Return the seats of a task file, old or converted, that have notional work in progress."""
-    found: set[str] = set()
+def notional_seats(data: dict) -> dict[str, bool]:
+    """Return the seats of a task file, old or converted, that have started notional work, and whether it runs.
+
+    A blocked task pauses its seat's work, which keeps its record.
+    """
+    found: dict[str, bool] = {}
     for task in data.get("todos") or data.get("subtasks") or []:
-        if task.get("status") == "in_progress" and "notional" in (task.get("tags") or []):
+        if task.get("status") in STARTED and "notional" in (task.get("tags") or []):
             holder = task.get("claimed_by") or task.get("assignee")
-            found.add(str(holder.get("name") if isinstance(holder, dict) else holder).partition("@")[0])
-        found |= notional_seats(task)
+            seat = str(holder.get("name") if isinstance(holder, dict) else holder).partition("@")[0]
+            merge_seats(found, {seat: STARTED[task["status"]]})
+        merge_seats(found, notional_seats(task))
     return found
+
+
+def merge_seats(seats: dict[str, bool], more: dict[str, bool]) -> None:
+    """Add seats to seats; one with any running work is running."""
+    for seat, runs in more.items():
+        seats[seat] = runs or seats.get(seat, False)
 
 
 def _distance(text: str, moment: datetime | None) -> timedelta:

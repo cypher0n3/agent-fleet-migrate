@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import yaml_lite
-from .evidence import notional_seats
+from .evidence import STARTED, merge_seats, notional_seats
 from .folders import OLD_ROOT
 from .model import Job
 
@@ -59,23 +59,26 @@ class WindowHours:
 
 
 class Seats:
-    """The seats with notional work in progress, from the task files of every fleet: they share the budget pools."""
+    """The seats with started notional work, from the task files of every fleet: they share the budget pools."""
 
     def __init__(self, fleet: str, job: Job) -> None:
         known = policies(job)
-        self.job, self.names = job, set(job.settings.evidence.notional_seats)
+        self.job, self.seats = job, dict(job.settings.evidence.notional_seats)
         files = [_load(path) for policy in known.values() for path in _task_files(policy)]
         self.complete = fleet in known and bool(files) and None not in files
         for data in files:
-            self.names |= notional_seats(data or {})
+            merge_seats(self.seats, notional_seats(data or {}))
 
-    def running(self, seat: str) -> bool:
-        """Return whether a seat's notional work is in progress; without every task file, an unlisted seat is a gap."""
-        if seat in self.names or self.complete:
-            return seat in self.names
-        given = self.job.value(f"notional seat {seat}", "in_progress", [
-            {"value": value, "source": "yes or no"} for value in ("true", "false")], CHECKED)
-        return str(given).lower() == "true"
+    def runs(self, seat: str) -> bool | None:
+        """Return whether a seat's notional work runs or is paused, or None when it has none.
+
+        Without every task file, the status of an unlisted seat's task is a gap.
+        """
+        if seat in self.seats or self.complete:
+            return self.seats.get(seat)
+        given = self.job.value(f"notional seat {seat}", "task_status", [
+            {"value": value, "source": "status of its notional task"} for value in (*STARTED, "done")], CHECKED)
+        return STARTED.get(str(given))
 
 
 def _task_files(policy: dict) -> list[Path]:

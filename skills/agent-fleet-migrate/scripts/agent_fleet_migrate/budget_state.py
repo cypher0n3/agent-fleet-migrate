@@ -197,7 +197,10 @@ def _pool(readings: list[Reading], job: Job) -> dict[str, object]:
 
 
 def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[str, dict]:
-    """Return each pool's running notional seats, its burn check, and the burn measured for each model and effort."""
+    """Return each pool's started notional seats, its burn check, and the burn measured for each model and effort.
+
+    The burn check is from the first running seat, or from the first paused one when every seat is paused.
+    """
     found: dict[str, dict] = {}
 
     def pool(name: str) -> dict:
@@ -205,8 +208,9 @@ def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[st
 
     starts = list(_matches(_START, lines))
     seats = places.Seats(folder.name, job) if starts else None
+    runs = {seat: seats.runs(seat) for seat in dict.fromkeys(match["seat"] for match in starts)}
     for match in starts:
-        if seats.running(match["seat"]):
+        if runs[match["seat"]] is not None:
             pool(match["pool"])["seats"][match["seat"]] = match
     for match in _matches(_BURN, lines):
         rates = pool(match["pool"])["burn"].setdefault(match["model"], {}).setdefault(match["effort"], [])
@@ -215,7 +219,9 @@ def notional(lines: list[Line], folder: Path, pools: Pools, job: Job) -> dict[st
     for name, record in found.items():
         record["seats"] = {seat: _seat(match, pools, job) for seat, match in record["seats"].items()}
         if record["seats"]:
-            first = min(record["seats"].values(), key=lambda seat: datetime.fromisoformat(seat["started_at"]))
+            running = [seat for name, seat in record["seats"].items() if runs[name]]
+            first = min(running or record["seats"].values(),
+                        key=lambda seat: datetime.fromisoformat(seat["started_at"]))
             record["burn_check"] = {key: first[key] for key in ("started_at", "used", "resets")}
         job.notes.change("notional-state", name)
     return found
