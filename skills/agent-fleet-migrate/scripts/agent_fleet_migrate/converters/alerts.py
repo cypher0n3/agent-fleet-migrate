@@ -46,7 +46,8 @@ def convert(job: Job) -> Output:
     if name["closed"]:
         closed = times.convert(ended["at"], job, "closed_at") if ended else times.modified(job)
     new_id = job.new_id(times.compact(opened))
-    record = {**header(KIND), "id": new_id, "key": body["key"], "class": names.snake(body["key"].partition(":")[0]),
+    record = {**header("message"), "message_kind": KIND,
+              "id": new_id, "key": body["key"], "class": names.snake(body["key"].partition(":")[0]),
               "state": "closed" if name["closed"] else "open", "opened_at": opened, "closed_at": closed,
               "from": names.address(names.MONITOR, job, "from"), "to": owner(job),
               "text": ended["text"] if ended else body["text"]}

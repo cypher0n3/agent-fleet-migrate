@@ -8,6 +8,9 @@ from .. import documents, folders, names, roles, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "policy"
+# Settings that no longer exist, by section; the first section is the policy itself.
+_REMOVED = {"": ("quartermaster_captain",), "prompting": ("backlog_review_seconds", "review_seconds"),
+            "gates": ("running_review_max_agents",)}
 
 
 def claims(path: Path) -> bool:
@@ -29,6 +32,10 @@ def convert(job: Job) -> Output:
         roles.rename(data.get(section), job)
     for grant in (data.get("budget") or {}).get("grants") or []:
         roles.rename(grant.get("granted_by"), job)
+    for name, keys in _REMOVED.items():
+        section = data.get(name) or {} if name else data
+        for key in [key for key in keys if key in section]:
+            job.notes.warn("setting-dropped", f"{key}: {section.pop(key)}")
     _registry_path(data.get("backends"), job)
     job.notes.change("header")
     return Output(yaml_lite.dumps(documents.with_first(data, header(KIND))), job.source.path)

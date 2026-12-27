@@ -62,7 +62,7 @@ status_history:
         task, warnings = self.task("status: in_progress\nclaimed_by: alice")
         self.assertEqual(task["status_history"], [
             {"status": "in_progress", "at": MIGRATED, "historical": True, "recorded_at": MIGRATED}])
-        self.assertEqual(task["claim"], {"by": "alice@harbor", "at": MIGRATED})
+        self.assertEqual(task["claim"], {"by": {"name": "alice", "fleet": "harbor"}, "at": MIGRATED})
         self.assertIn(("status-time-unknown", "task a"), warnings)
 
     def test_claim_outside_progress_is_dropped(self) -> None:

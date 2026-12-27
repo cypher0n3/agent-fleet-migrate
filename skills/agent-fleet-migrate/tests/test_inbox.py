@@ -24,7 +24,8 @@ class InboxTest(MigrateCase):
             with self.subTest(newline=newline):
                 front, body, _ = self.message(f"{BOX}/a.md", OLD.replace("\n", newline))
                 self.assertEqual(front, {
-                    "schema": 1, "kind": "agent-fleet-message", "id": "20260501T080000-0400-bob-alice",
+                    "schema": 1, "kind": "agent-fleet-message", "message_kind": "message",
+                    "id": "20260501T080000-0400-bob-alice",
                     "from": "bob@reef", "to": "alice@harbor", "sent": "2026-05-01T08:00:00-04:00",
                     "subject": "Hello: you"})
                 self.assertEqual(body, f"{newline}Body{newline}---{newline}end")
@@ -38,7 +39,8 @@ class InboxTest(MigrateCase):
         text = "WAKE: work-pending, blocked:bob\nx\n"
         front, body, _ = self.message(f"{BOX}/20260501T120000Z-ab12-wake.md", text)
         self.assertEqual(front, {
-            "schema": 1, "kind": "agent-fleet-wake", "id": "20260501T120000Z-ab12", "from": "fleet-monitor@harbor",
+            "schema": 1, "kind": "agent-fleet-message", "message_kind": "wake",
+            "id": "20260501T120000Z-ab12", "from": "fleet-monitor@harbor",
             "to": "alice@harbor", "sent": "2026-05-01T08:00:00-04:00", "expires": "2026-05-01T09:00:00-04:00",
             "reasons": [{"code": "work_pending"}, {"code": "blocked", "subject": "bob"}], "state": "unread"})
         self.assertEqual(body, text)
@@ -86,7 +88,8 @@ class AlertTest(MigrateCase):
         data, result = self.convert(f"{BOX}/budget_STOP_1f_20260501T120000Z.md", "Key: budget:STOP:1f\nToo fast\n")
         opened = "2026-05-01T08:00:00-04:00"
         self.assertEqual(data, {
-            "schema": 1, "kind": "agent-fleet-alert", "id": "20260501T080000-0400", "key": "budget:STOP:1f",
+            "schema": 1, "kind": "agent-fleet-message", "message_kind": "alert",
+            "id": "20260501T080000-0400", "key": "budget:STOP:1f",
             "class": "budget", "state": "open", "opened_at": opened, "closed_at": None,
             "from": "fleet-monitor@harbor", "to": "alice@harbor", "text": "Too fast\n"})
         self.assertEqual(result.target.name, "20260501T080000-0400.yaml")

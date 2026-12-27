@@ -82,7 +82,7 @@ def _claim(task: dict, job: Job, where: str) -> None:
     if task["status"] != "in_progress":
         job.notes.warn("claim-dropped", f"{where}: {holder}")
         return
-    task["claim"] = {"by": names.address(holder, job, f"{where}.claimed_by"), "at": task["status_history"][-1]["at"]}
+    task["claim"] = {"by": names.identity(holder, job, f"{where}.claimed_by"), "at": task["status_history"][-1]["at"]}
     job.notes.change("claim-record")
 
 

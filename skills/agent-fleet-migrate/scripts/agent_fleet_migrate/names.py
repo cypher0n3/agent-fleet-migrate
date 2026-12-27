@@ -51,9 +51,9 @@ def address(text: object, job: Job, where: str) -> str:
 
 
 def identity(text: object, job: Job, where: str) -> dict[str, str]:
-    """Return text as an identity record; its type is unknown in the old formats and is left out."""
+    """Return text as an identity record; the old formats hold no type, so only the operator, a person, has one."""
     name, _, fleet = address(text, job, where).partition("@")
-    return {"name": name, "fleet": fleet}
+    return {"name": name, "fleet": fleet, **({"type": "human"} if name.casefold() == "operator" else {})}
 
 
 def snake(code: str) -> str:

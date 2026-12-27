@@ -38,6 +38,7 @@ def convert(job: Job) -> Output:
     cards = [_card(card, job, archived=False) for card in data["open"]]
     cards += [_card(card, job, archived=True) for card in data["answered"]]
     cards.sort(key=lambda card: (len(card["letter"]), card["letter"]))
+    _link_replacements(cards, job)
     job.notes.change("one-card-list")
     text = yaml_lite.dumps(documents.refill(data, {**header(KIND), "meta": meta, "cards": cards}))
     return Output(text, job.source.path)
@@ -53,7 +54,7 @@ def _card(card: dict, job: Job, *, archived: bool) -> dict:
         names.convert_field(card, key, job, where)
     refs.convert_field(card, "blocks", job)
     _role(card, job, where)
-    requester = {"by": card["requester"]} if "requester" in card else {}
+    requester = {"by": names.identity(card["requester"], job, where)} if "requester" in card else {}
     card["history"] = [{"status": "open", "at": card["created"], **requester}]
     _default(card, job, where)
     _resolution(card, job, where)
@@ -64,18 +65,28 @@ def _card(card: dict, job: Job, *, archived: bool) -> dict:
     return card
 
 
+def _link_replacements(cards: list[dict], job: Job) -> None:
+    """Give each replacement card the letters of the cards that it supersedes."""
+    known = {card["letter"]: card for card in cards}
+    for card in cards:
+        letter = (card.get("closed") or {}).get("superseded_by")
+        if letter in known:
+            known[letter].setdefault("supersedes", []).append(card["letter"])
+        elif letter:
+            job.notes.warn("replacement-missing", f"card {card['letter']}: {letter}")
+
+
 def _role(card: dict, job: Job, where: str) -> None:
-    """Store the card's kind in place of a question prefix and label lines (P-08)."""
-    card["kind"] = "plain"
+    """Store what a question prefix and label lines said: whether the card blocks, and that it is a note (P-08)."""
     question = card["question"]
-    if question.startswith(_BLOCKED):
-        card["kind"] = "blocked"
+    card["blocking"] = question.startswith(_BLOCKED)
+    if card["blocking"]:
         card["question"] = question.removeprefix(_BLOCKED).lstrip(" :;,.-") or question
     lines = card.get("context", "").splitlines()
     labels = {match[1].lower(): match[2] for match in map(_LABEL.fullmatch, lines) if match}
     if "level" not in labels:
         return
-    card["kind"] = "note"
+    card["type"] = "note"
     if "captain" in labels:
         labels["captain"] = names.address(labels["captain"], job, f"{where}.note.captain")
     card["note"] = labels
@@ -112,7 +123,8 @@ def _resolution(card: dict, job: Job, where: str) -> None:
     for answer in answers:
         _answer(answer, job, where)
     if answers:
-        card["history"].append({"status": "answered", "at": answers[0]["at"], "by": answers[0]["by"]})
+        card["history"].append({"status": "answered", "at": answers[0]["at"],
+                                "by": names.identity(answers[0]["by"], job, where)})
     closed = card.get("closed")
     if closed is not None:
         times.convert_field(closed, "at", job, f"{where}.closed")

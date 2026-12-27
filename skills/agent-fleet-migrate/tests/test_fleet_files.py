@@ -115,9 +115,11 @@ class RegistryAndPolicyTest(MigrateCase):
                          [("unknown-status", "backend c: odd")])
 
     def test_policy(self) -> None:
-        data, _ = self.convert("fleets/harbor/policy.yaml", """leads:
+        data, result = self.convert("fleets/harbor/policy.yaml", """leads:
   - {name: alice, lead_anchor: x}
 coordinator: {name: bob, role: Coordinator}
+coordinator_lead: alice
+prompting: {duty_seconds: 60, review_seconds: 5}
 no_idle: {missing_lead_refire_hours: 2}
 budget:
   grants:
@@ -127,6 +129,9 @@ backends: {registry: /home/user/.config/fleet-monitor/harbor/backends.yaml}
 """)
         self.assertEqual(data["captains"], [{"name": "alice", "captain_anchor": "x"}])
         self.assertEqual(data["quartermaster"], {"name": "bob", "role": "quartermaster"})
+        self.assertEqual(data["prompting"], {"duty_seconds": 60})
+        self.assertEqual(dict(result.notes.warnings), {
+            ("setting-dropped", "quartermaster_captain: alice"): 1, ("setting-dropped", "review_seconds: 5"): 1})
         self.assertEqual(data["no_idle"], {"missing_captain_refire_hours": 2})
         self.assertEqual(data["backends"]["registry"],
                          "/home/user/.config/agent-fleet/fleets/harbor/backends.yaml")

@@ -11,7 +11,9 @@ from ..model import Job, Output, header
 KIND = "wake-log"
 _FILES = ("wake_log.yaml", "wake_log.1.yaml")
 # The closed lists of the wake cycle specification.
-REASONS = frozenset({"stall_likely", "blocked", "work_pending", "backlog_review", "hourly_duties"})
+REASONS = frozenset({"stall_likely", "blocked", "work_pending", "routine_duties"})
+# Two old reasons for a regular wake that one reason now covers (R-STATE-060).
+_ROUTINE = frozenset({"backlog_review", "hourly_duties"})
 SKIPS = frozenset({
     "captain_not_wakeable", "input_not_empty", "input_unverified", "compacting", "no_reason", "cooldown", "rate_limit",
     "fleet_busy", "captain_missing", "captain_missing_backoff", "send_missing_backoff", "send_refused",
@@ -78,7 +80,7 @@ def _entry(entry: dict, job: Job, index: int) -> dict:
     if remedy:
         entry["remedy"] = remedy
     if "reasons" in entry:
-        entry["reasons"] = [_listed(wake_reason(text), REASONS, job) for text in entry["reasons"]]
+        entry["reasons"] = [_listed(reason, REASONS, job) for reason in wake_reasons(entry["reasons"])]
     if "warnings" in entry:
         entry["warnings"] = [_listed(_warning(text), WARNINGS, job) for text in entry["warnings"]]
     if "alarm" in entry:
@@ -101,10 +103,16 @@ def _result(decision: str, code: str) -> str:
     return _RESULTS.get(code, "error" if decision == "error" else "skipped")
 
 
-def wake_reason(text: str) -> dict[str, object]:
-    """Return a wake reason; what follows its colon is the agent it is about."""
-    code, _, subject = text.partition(":")
-    return {"code": names.snake(code), **({"subject": subject} if subject else {})}
+def wake_reasons(texts: list[str]) -> list[dict[str, object]]:
+    """Return a wake's reasons, each once; what follows a reason's colon is the agent it is about."""
+    reasons: list[dict[str, object]] = []
+    for text in texts:
+        code, _, subject = text.partition(":")
+        code = names.snake(code)
+        reason = {"code": "routine_duties" if code in _ROUTINE else code, **({"subject": subject} if subject else {})}
+        if reason not in reasons:
+            reasons.append(reason)
+    return reasons
 
 
 def skip(text: str) -> tuple[dict[str, object], dict[str, object]]:

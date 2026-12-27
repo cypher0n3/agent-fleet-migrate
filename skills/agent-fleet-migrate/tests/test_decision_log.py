@@ -73,10 +73,11 @@ class DecisionLogTest(MigrateCase):
         opened = {"status": "open", "at": "2026-05-01T08:00:00-04:00"}
         first = cards["AA"]
         due = "2026-05-02T08:00:00-04:00"
-        self.assertEqual((first["status"], first["kind"]), ("interim", "plain"))
+        self.assertEqual((first["status"], first["type"], first["blocking"]), ("interim", "decision", False))
         self.assertEqual(first["interim"], {
             "option": "A", "reason": "Old silent default, past its deadline: A, the north port", "at": due})
-        self.assertEqual(first["history"], [{**opened, "by": "alice@harbor"}, {"status": "interim", "at": due}])
+        self.assertEqual(first["history"], [{**opened, "by": {"name": "alice", "fleet": "harbor"}},
+                                            {"status": "interim", "at": due}])
         self.assertEqual((first["requester"], first["owner"]), ("alice@harbor", "operator@harbor"))
         self.assertEqual(first["blocks"], [{"kind": "task", "id": "T-1"}, {"kind": "other", "id": "the launch"}])
         self.assertEqual(first["option_history"][0]["at"], "2026-05-01T09:00:00-04:00")
@@ -89,9 +90,11 @@ class DecisionLogTest(MigrateCase):
         second = cards["B"]
         closed = "2026-05-01T12:00:00-04:00"
         self.assertEqual(second["history"], [
-            opened, {"status": "answered", "at": "2026-05-01T10:00:01-04:00", "by": "operator@harbor"},
+            opened, {"status": "answered", "at": "2026-05-01T10:00:01-04:00", "by": {
+                "name": "operator", "fleet": "harbor", "type": "human"}},
             {"status": "superseded", "at": closed}])
         self.assertEqual(second["closed"], {"note": "Replaced", "superseded_by": "AA", "at": closed})
+        self.assertEqual((first["supersedes"], "supersedes" in second), (["B"], False))
         self.assertEqual(second["archived_at"], "2026-06-01T08:00:00-04:00")
         self.assertEqual(second["revisions"][0]["recorded_by"], {"pane": "w1:p2", "agent": "alice@harbor"})
         self.assertEqual(second["revisions"][0]["evidence"]["where"], {"kind": "pane", "ref": "w1:p2"})
@@ -111,10 +114,10 @@ class DecisionLogTest(MigrateCase):
 
     def test_kinds(self) -> None:
         card = self.card(question="blocked: need direction: which way?")
-        self.assertEqual((card["kind"], card["question"]), ("blocked", "which way?"))
+        self.assertEqual((card["blocking"], card["type"], card["question"]), (True, "question", "which way?"))
         self.assertEqual(self.card(question="blocked: need direction")["question"], "blocked: need direction")
         card = self.card(question="Look", context="Level: urgent\nLink: notes.md\nCaptain: alice\nMore")
-        self.assertEqual((card["kind"], card["context"]), ("note", "More"))
+        self.assertEqual((card["type"], card["context"]), ("note", "More"))
         self.assertEqual(card["note"], {"level": "urgent", "link": "notes.md", "captain": "alice@harbor"})
         self.assertNotIn("context", self.card(question="Look", context="Level: fyi"))
 
@@ -124,3 +127,11 @@ class DecisionLogTest(MigrateCase):
                                ("notes/day.md", ("file", "notes/day.md")), ("by phone", ("channel", "by phone"))):
             with self.subTest(text=text):
                 self.assertEqual(tuple(decision_log.place(text).values()), expected)
+
+    def test_replacement_that_is_not_in_the_log(self) -> None:
+        text = yaml_lite.dumps({"meta": {"last_ruling": 0}, "answered": [], "open": [{
+            "letter": "A", "type": "question", "question": "Q", "status": "superseded",
+            "created": "2026-05-01T12:00:00Z",
+            "closed": {"reason": "Moved", "superseded_by": "Z", "at": "2026-05-01T12:00:00Z"}}]})
+        _, result = self.convert("decisions.yaml", text)
+        self.assertIn(("replacement-missing", "card A: Z"), result.notes.warnings)

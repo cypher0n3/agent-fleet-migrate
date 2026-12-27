@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import names, times, yaml_lite
 from ..model import Job, Output, header
-from .wake_log import wake_reason
+from .wake_log import wake_reasons
 
 KIND = "message"
 INBOX = "_inbox"
@@ -76,7 +76,8 @@ def convert(job: Job) -> Output:
         job.notes.problem("unreadable-front-matter")
     envelope = _named(job) if fields is None else _message(fields, job)
     new_id = _new_id(envelope, job)
-    front = {**header(KIND), "id": new_id, "from": envelope.sender, "to": envelope.recipient, "sent": envelope.sent,
+    front = {**header(KIND), "message_kind": "message",
+             "id": new_id, "from": envelope.sender, "to": envelope.recipient, "sent": envelope.sent,
              **({"subject": envelope.subject} if envelope.subject else {})}
     job.notes.change("front-matter")
     return Output(f"---\n{yaml_lite.dumps(front)}---\n{body}", path.with_name(f"{new_id}.md"))
@@ -100,9 +101,10 @@ def _wake(job: Job) -> Output:
     sent = times.written(moment, job) if moment else _file_time(job)
     first = _REASONS.fullmatch(job.source.text.partition("\n")[0])
     expires = (times.parse(sent) or job.settings.now) + _WAKE_LIFETIME
-    front = {**header("wake"), "id": wake_id, "from": names.address(names.MONITOR, job, "from"), "to": owner(job),
+    front = {**header(KIND), "message_kind": "wake",
+             "id": wake_id, "from": names.address(names.MONITOR, job, "from"), "to": owner(job),
              "sent": sent, "expires": times.written(expires, job),
-             "reasons": [wake_reason(text) for text in first["reasons"].split(", ")] if first else [],
+             "reasons": wake_reasons(first["reasons"].split(", ")) if first else [],
              "state": "read" if path.parent.name == READ else "unread"}
     job.notes.change("front-matter", "wake")
     return Output(f"---\n{yaml_lite.dumps(front)}---\n{job.source.text}", path.with_name(f"{wake_id}.md"))

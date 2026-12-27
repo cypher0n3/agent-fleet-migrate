@@ -48,12 +48,13 @@ class WakeLogTest(MigrateCase):
     def test_wake(self) -> None:
         data, result = self.convert("wake_log.yaml", yaml_lite.dumps([{
             "time": "2026-05-01T12:00:00Z", "decision": "wake", "lead": "alice",
-            "reasons": ["work-pending", "blocked:bob"], "warnings": list(WARNINGS),
+            "reasons": ["work-pending", "blocked:bob", "backlog-review", "hourly-duties"], "warnings": list(WARNINGS),
             "alarm": "under-dispatch", "wake_id": "x"}]))
         self.assertEqual(data["kind"], "agent-fleet-wake-log")
         self.assertEqual(data["entries"], [{
             "at": "2026-05-01T08:00:00-04:00", "decision": "wake", "captain": "alice@harbor", "result": "delivered",
-            "reasons": [{"code": "work_pending"}, {"code": "blocked", "subject": "bob"}],
+            "reasons": [{"code": "work_pending"}, {"code": "blocked", "subject": "bob"},
+                        {"code": "routine_duties"}],
             "warnings": list(WARNINGS.values()), "alarm": {"code": "under_dispatch"}, "wake_id": "x"}])
         self.assertIn(("field-renamed", "lead to captain"), result.notes.changes)
         self.assertIn(("code-not-listed", "seat_fix"), result.notes.warnings)
