@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import documents, names, times, yaml_lite
-from ..model import Job, header
+from ..model import Job, Output, header
 
 KIND = "todo"
 NOT_RECORDED = "Not recorded before migration."
@@ -23,15 +23,15 @@ def matches(_path: Path, data: object) -> bool:
     return isinstance(data, dict) and isinstance(data.get("todos"), list)
 
 
-def convert(job: Job) -> str:
+def convert(job: Job) -> Output:
     """Return the new task file."""
     data = job.source.data
     meta = data.get("meta") or {}
-    for key in ("created", "updated"):
-        times.convert_field(meta, key, job, "meta")
+    times.convert_field(meta, "created", job, "meta")
+    documents.refill(meta, {**meta, "created": meta.get("created", times.modified(job)), "updated": times.now(job)})
     for task in data["todos"]:
         _task(task, job)
-    return yaml_lite.dumps(documents.with_first(data, header(KIND)))
+    return Output(yaml_lite.dumps(documents.with_first(data, {**header(KIND), "meta": meta})), job.source.path)
 
 
 def _task(task: dict, job: Job) -> None:
@@ -48,32 +48,30 @@ def _task(task: dict, job: Job) -> None:
 
 
 def _history(task: dict, job: Job, where: str) -> None:
-    """Build history from the past statuses and the completion time, ending at the current status (R-STATE-010).
-
-    Creation is not a status change, so a task that is still pending has no entry of its own making.
-    """
+    """Complete the history from the creation and completion times, ending at the current status (R-STATE-010)."""
     past = task.pop("status_history", [])
     for entry in past:
         for key in ("at", "recorded_at"):
             times.convert_field(entry, key, job, f"{where} status_history")
     history = sorted((dict(entry) for entry in past), key=lambda entry: times.parse(entry["at"]) or job.settings.now)
+    if "created" in task and (not history or history[0]["status"] != "pending"):
+        history.insert(0, {"status": "pending", "at": task["created"]})
     completed = task.pop("completed", None)
     status = task["status"]
-    if (history[-1]["status"] if history else "pending") != status:
+    if not history or history[-1]["status"] != status:
         history.append({"status": status, **_changed(completed if status == "done" else None, job, where)})
-    if history:
-        task["history"] = history
-        job.notes.change("status-history")
     if completed is not None:
         job.notes.change("field-removed", "completed")
+    task["status_history"] = history
+    job.notes.change("status-history")
 
 
 def _changed(completed: object, job: Job, where: str) -> dict[str, object]:
-    """Return when the current status began, marking a time the old file did not hold."""
+    """Return when the current status began; a time the old file did not hold is marked as entered later."""
     if completed is not None:
         return {"at": times.convert(completed, job, f"{where}.completed")}
     job.notes.warn("status-time-unknown", where)
-    return {"at": times.now(job), "migrated": True}
+    return {"at": times.now(job), "historical": True, "recorded_at": times.now(job)}
 
 
 def _claim(task: dict, job: Job, where: str) -> None:
@@ -84,8 +82,7 @@ def _claim(task: dict, job: Job, where: str) -> None:
     if task["status"] != "in_progress":
         job.notes.warn("claim-dropped", f"{where}: {holder}")
         return
-    since = task["history"][-1]
-    task["claim"] = {**names.identity(holder, job, f"{where}.claimed_by"), "at": since["at"]}
+    task["claim"] = {"by": names.address(holder, job, f"{where}.claimed_by"), "at": task["status_history"][-1]["at"]}
     job.notes.change("claim-record")
 
 
@@ -101,20 +98,27 @@ def _reasons(task: dict, job: Job, where: str) -> None:
 
 
 def _assignee(task: dict, job: Job, where: str) -> None:
-    """Give an assignee one shape: a human, or an agent with a name, a type, or both (P-06, R-FMT-028)."""
+    """Give an assignee the one identity record of name, fleet, type, and TUI kind (P-06, R-FMT-028)."""
     old = task.get("assignee")
     if old is None:
         return
+    job.notes.change("assignee-record")
     if isinstance(old, str):
-        task["assignee"] = {"kind": "agent", **names.identity(old, job, f"{where}.assignee")}
-        job.notes.change("assignee-record")
+        task["assignee"] = names.identity(old, job, f"{where}.assignee")
+        return
+    if old["kind"] == "human":
+        task["assignee"] = {"name": old["name"], "type": "human"}
         return
     given = old.get("agent_type")
-    if given is None or given in job.settings.agent_types:
-        return
-    del old["agent_type"]
-    if given in TUI_KINDS:
-        job.notes.warn("agent-type-unknown", f"{where}: {given}")
-        return
-    old.update(names.identity(given, job, f"{where}.assignee"))
-    job.notes.warn("agent-type-was-a-name", f"{where}: {given}")
+    record: dict[str, object] = names.identity(old["name"], job, f"{where}.assignee") if "name" in old else {}
+    if given in job.settings.agent_types:
+        record["type"] = given
+    elif given in TUI_KINDS:
+        record["kind"] = given
+        job.notes.warn("agent-type-was-a-tui-kind", f"{where}: {given}")
+    elif given is not None:
+        record = names.identity(given, job, f"{where}.assignee")
+        job.notes.warn("agent-type-was-a-name", f"{where}: {given}")
+    if "requires_human_review" in old:
+        record["requires_human_review"] = old["requires_human_review"]
+    task["assignee"] = record

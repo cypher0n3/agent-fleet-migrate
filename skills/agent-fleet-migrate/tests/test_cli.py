@@ -57,7 +57,7 @@ class CliTest(MigrateCase):
         self.assertEqual((saved / self.board.relative_to("/")).read_text(), BOARD)
         self.assertEqual((saved / self.log.relative_to("/")).read_text(), LOG)
         self.assertEqual(stat.S_IMODE(self.board.stat().st_mode), 0o640)
-        self.assertEqual(yaml_lite.load(self.log)["events"][0]["agent"], "alice@harbor")
+        self.assertEqual(yaml_lite.load(self.log)["events"][0]["subject"], "alice@harbor")
         self.assertEqual(sorted(path.name for path in self.fleet.iterdir()), ["state", "todos.yaml"])
         self.assertEqual(self.run_cli("check", self.fleet)[:2],
                          (0, {"command": "check", "summary": {"files": 2, "current": 2}, "files": []}))
@@ -93,8 +93,8 @@ class CliTest(MigrateCase):
         status, _, error = self.apply("--agent-type", "pilot", "--name", "Al B=al@reef", "--timezone", "Asia/Tokyo")
         self.assertEqual((status, error), (0, ""))
         first, second = yaml_lite.load(self.board)["todos"]
-        self.assertEqual((first["created"], first["assignee"]["agent_type"]), ("2026-05-01T21:00:00+09:00", "pilot"))
-        self.assertEqual(second["assignee"], {"kind": "agent", "name": "al", "fleet": "reef"})
+        self.assertEqual((first["created"], first["assignee"]["type"]), ("2026-05-01T21:00:00+09:00", "pilot"))
+        self.assertEqual(second["assignee"], {"name": "al", "fleet": "reef"})
         for bad in (("--name", "al"), ("--name", "al=b"), ("--timezone", "No/Where"), ("--timezone", "../x")):
             with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.run_cli("plan", *bad, self.fleet)

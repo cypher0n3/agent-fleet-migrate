@@ -43,6 +43,14 @@ def convert(text: object, job: Job, where: str) -> str:
     return result
 
 
+def convert_epoch(value: object, job: Job, where: str) -> str:
+    """Return a stored time that may also be seconds since 1970."""
+    if isinstance(value, (int, float)):
+        job.notes.change("time-form")
+        return written(datetime.fromtimestamp(value, timezone.utc), job)
+    return convert(value, job, where)
+
+
 def now(job: Job) -> str:
     """Return the migration time in the stored form."""
     return written(job.settings.now.astimezone(timezone.utc), job)

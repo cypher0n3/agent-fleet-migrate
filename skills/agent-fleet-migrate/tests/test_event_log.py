@@ -7,42 +7,39 @@ from agent_fleet_migrate import yaml_lite
 from support import MigrateCase
 
 AT = "2026-05-01T08:00:00-04:00"
+ALICE = "alice@harbor"
 CASES = {
-    "ACK alice wake=20260501-ab": {"event": "ack", "agent": "alice@harbor", "wake_id": "20260501-ab"},
-    "OUTCOME alice duty=20260501-ab kind=acted": {
-        "event": "outcome", "agent": "alice@harbor", "wake_id": "20260501-ab", "outcome": "acted"},
+    "ACK alice wake=20260501-ab": {"event": "ack", "subject": ALICE, "data": {"wake_id": "20260501-ab"}},
+    "OUTCOME alice duty=123 kind=acted": {
+        "event": "outcome", "subject": ALICE, "data": {"wake_id": "123", "outcome": "acted"}},
     "CHECKED alice backlog: two tasks sent": {
-        "event": "check-passed", "agent": "alice@harbor", "reason": "backlog", "detail": "two tasks sent"},
+        "event": "checked", "subject": ALICE, "data": {"reason": "backlog"}, "detail": "two tasks sent"},
     "MISS 2 alice backlog: notice": {
-        "event": "check-missed", "count": 2, "agent": "alice@harbor", "reason": "backlog", "detail": "notice"},
+        "event": "miss", "subject": ALICE, "data": {"count": 2, "reason": "backlog"}, "detail": "notice"},
     "MISS often alice backlog: notice": {"event": "note", "detail": "MISS often alice backlog: notice"},
     "MISS 2": {"event": "note", "detail": "MISS 2"},
+    "GRANT-REMOVE g-1 by operator": {"event": "grant_remove", "subject": "g-1", "actor": "operator@harbor"},
+    "BURN pool-a big high 1.5": {
+        "event": "burn", "subject": "pool-a", "data": {"model": "big", "effort": "high", "rate": 1.5}},
     "agents launch bob pane=w1:p3 session=s-1": {
-        "event": "agent-launch", "agent": "bob@harbor", "pane": "w1:p3", "session": "s-1"},
+        "event": "agent_launch", "subject": "bob@harbor", "data": {"pane": "w1:p3", "session": "s-1"}},
     "agents stop bob pane=w1:p3 failed": {
-        "event": "agent-stop", "agent": "bob@harbor", "pane": "w1:p3", "outcome": "failed"},
+        "event": "agent_stop", "subject": "bob@harbor", "data": {"pane": "w1:p3", "outcome": "failed"}},
     "agents launch b:b pane=w1:p3": {"event": "note", "detail": "agents launch b:b pane=w1:p3"},
     "DEGRADED budget: meter unreadable; exit 3": {
-        "event": "degraded", "component": "budget", "condition": "meter unreadable", "detail": "exit 3"},
+        "event": "degraded", "subject": "budget", "data": {"condition": "meter unreadable"}, "detail": "exit 3"},
     "RECOVERED budget: meter unreadable": {
-        "event": "recovered", "component": "budget", "condition": "meter unreadable"},
+        "event": "recovered", "subject": "budget", "data": {"condition": "meter unreadable"}},
     "METER pool-a 2026-05-01T12:00:00Z ok used=4 start=2026-05-01T11:00:00Z": {
-        "event": "meter", "pool": "pool-a", "read_at": AT, "outcome": "ok",
-        "values": {"used": "4", "start": "2026-05-01T07:00:00-04:00"}},
+        "event": "meter", "subject": "pool-a",
+        "data": {"read_at": AT, "status": "ok", "used": 4, "start": "2026-05-01T07:00:00-04:00"}},
     "METER pool-a 2026-05-01T12:00:00Z unreadable: exit=3 now": {
-        "event": "meter", "pool": "pool-a", "read_at": AT, "outcome": "unreadable", "detail": "exit=3 now"},
-    "METER-UP pool-a  prompted=alice relays=bob,carol@reef": {
-        "event": "meter-up", "pool": "pool-a", "prompted": ["alice@harbor"], "relays": ["bob@harbor", "carol@reef"]},
-    "METER-DOWN pool-a command exited 1 prompted=nobody relays=alice": {
-        "event": "meter-down", "pool": "pool-a", "prompted": [], "relays": ["alice@harbor"],
-        "detail": "command exited 1"},
-    "STOP pool-a used=9 cap=none prompted=alice relays=alice": {
-        "event": "stop", "pool": "pool-a", "prompted": ["alice@harbor"], "relays": ["alice@harbor"],
-        "values": {"used": "9", "cap": "none"}},
-    "STOP pool-a was lifted": {"event": "note", "detail": "STOP pool-a was lifted"},
+        "event": "meter", "subject": "pool-a", "data": {"read_at": AT, "status": "unreadable"},
+        "detail": "exit=3 now"},
+    "STOP pool-a used=9": {"event": "note", "detail": "STOP pool-a used=9"},
     "Tide is high": {"event": "note", "detail": "Tide is high"},
     "ACK alice wake=x carried-from event_log.yaml.bak-1-rotate": {
-        "event": "ack", "agent": "alice@harbor", "wake_id": "x", "carried_from": "event_log.yaml.bak-1-rotate"},
+        "event": "ack", "subject": ALICE, "data": {"wake_id": "x"}},
 }
 
 
@@ -59,9 +56,9 @@ class EventLogTest(MigrateCase):
         name = "fleet-monitor/reef/event_log.yaml.bak-20260501T120000-1-rotate"
         data, result = self.convert(name, "- no time\n- 2026-05-01T12:00:00Z ACK alice wake=x\n- again\n", fleet=None)
         self.assertEqual(data["events"], [
-            {"at": "2026-06-01T07:00:00-04:00", "event": "note", "detail": "no time", "migrated": True},
-            {"at": AT, "event": "ack", "agent": "alice@reef", "wake_id": "x"},
-            {"at": AT, "event": "note", "detail": "again", "migrated": True}])
+            {"at": "2026-06-01T07:00:00-04:00", "event": "note", "detail": "no time"},
+            {"at": AT, "event": "ack", "subject": "alice@reef", "data": {"wake_id": "x"}},
+            {"at": AT, "event": "note", "detail": "again"}])
         self.assertEqual(sum(result.notes.warnings.values()), 2)
 
     def test_empty_log(self) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from support import MigrateCase
 
+MIGRATED = "2026-06-01T08:00:00-04:00"
 NAME = "worklog/2026-05-usnyc/2026-05-02.yaml"
 OLD = """# kept comment
 meta:
@@ -39,8 +40,8 @@ entries:
 class WorkLogTest(MigrateCase):
     def test_day_file(self) -> None:
         data, result = self.convert(NAME, OLD)
-        self.assertEqual(data["kind"], "agent-fleet-work-log")
-        self.assertEqual(data["meta"], {"created": "2026-05-02T09:00:00-04:00", "last_entry": 2})
+        self.assertEqual(data["kind"], "agent-fleet-work-log-day")
+        self.assertEqual(data["meta"], {"created": "2026-05-02T09:00:00-04:00", "updated": MIGRATED, "last_entry": 2})
         first, second = data["entries"]
         self.assertEqual(first["agent"], "alice@harbor")
         self.assertEqual(first["created"], "2026-05-02T09:00:00-04:00")
@@ -55,13 +56,21 @@ class WorkLogTest(MigrateCase):
         self.assertEqual(first["appends"][0], {"at": "2026-01-02T09:00:00-05:00", "by": "bob@other",
                                                "text": "Checked again"})
         self.assertEqual(second["title"], "Bare")
-        self.assertIn("# kept comment", result.after)
+        self.assertIn(b"# kept comment", result.after)
 
     def test_already_without_the_repeated_fields(self) -> None:
         text = "meta:\n  created: '2026-05-02T09:00:00-04:00'\n  last_entry: 0\nentries: []\n"
         data, result = self.convert(NAME, text)
         self.assertEqual(data["entries"], [])
         self.assertEqual(dict(result.notes.changes), {})
+
+    def test_root_file(self) -> None:
+        name = "worklog/work-log.yaml"
+        data, _ = self.convert(name, "timezone: America/New_York\ncreated: '2026-05-02T09:00:00-04:00'\n")
+        self.assertEqual(data, {"schema": 1, "kind": "agent-fleet-work-log-root", "timezone": "America/New_York",
+                                "meta": {"created": "2026-05-02T09:00:00-04:00", "updated": MIGRATED}})
+        data, _ = self.convert(name, "timezone: America/New_York\n")
+        self.assertEqual(data["meta"]["created"], "2026-06-01T07:00:00-04:00")
 
     def test_problems(self) -> None:
         base = "meta:\n  last_entry: 1\nentries:\n  - id: 1\n"

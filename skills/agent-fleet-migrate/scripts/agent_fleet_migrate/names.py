@@ -10,7 +10,8 @@ _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 _BARE = re.compile(_NAME)
 _ADDRESS = re.compile(f"{_NAME}@{_NAME}")
 MONITOR = "fleet-monitor"
-STATE_FOLDER = "fleet-monitor"
+# Folders that hold one folder per fleet: the monitor's state, and its configuration.
+FLEET_FOLDERS = ("fleet-monitor", "fleets")
 
 
 def is_address(text: str) -> bool:
@@ -19,9 +20,9 @@ def is_address(text: str) -> bool:
 
 
 def fleet_of(job: Job) -> str | None:
-    """Return the caller's fleet, else the one a monitor state folder's path names."""
+    """Return the caller's fleet, else the one a per-fleet folder's path names."""
     folder = job.source.path.parent
-    return job.settings.fleet or (folder.name if folder.parent.name == STATE_FOLDER else None)
+    return job.settings.fleet or (folder.name if folder.parent.name in FLEET_FOLDERS else None)
 
 
 def lookup(text: str, job: Job) -> str | None:
@@ -53,6 +54,11 @@ def identity(text: object, job: Job, where: str) -> dict[str, str]:
     """Return text as an identity record; its type is unknown in the old formats and is left out."""
     name, _, fleet = address(text, job, where).partition("@")
     return {"name": name, "fleet": fleet}
+
+
+def snake(code: str) -> str:
+    """Return an old code in the new spelling, lowercase with underscores."""
+    return code.lower().replace("-", "_").replace(" ", "_")
 
 
 def convert_field(record: dict, key: str, job: Job, where: str) -> None:

@@ -15,6 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from agent_fleet_migrate import cli, files, model, yaml_lite
+from agent_fleet_migrate.converters import inbox
 
 NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
 ZONE = "America/New_York"
@@ -45,9 +46,8 @@ class MigrateCase(unittest.TestCase):
         """Convert one file that must succeed, check that its new form is current, and return the new data."""
         result = self.scan(self.put(name, text), **settings)[0]
         self.assertEqual((result.state, dict(result.notes.problems)), ("old", {}))
-        if name.endswith(".md"):
-            return {}, result
-        data = yaml_lite.loads(result.after)
+        text = result.after.decode("utf-8")
+        data = inbox.split(text)[0] if text.startswith("---") else yaml_lite.loads(text)
         self.assertTrue(model.is_current(data))
         self.assertEqual(list(data)[:2], ["schema", "kind"])
         return data, result

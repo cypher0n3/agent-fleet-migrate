@@ -73,6 +73,24 @@ class Job:
     notes: Notes = field(default_factory=Notes)
     taken_ids: set[str] = field(default_factory=set)
 
+    def new_id(self, base: str) -> str:
+        """Return base, with a number from 2 up when another item already has it (R-FMT-035)."""
+        number, found = 1, base
+        while found in self.taken_ids:
+            number += 1
+            found = f"{base}-{number}"
+        self.taken_ids.add(found)
+        return found
+
+
+@dataclass(frozen=True)
+class Output:
+    """What one old file becomes: new text, where it belongs, and other old files whose content it now holds."""
+
+    text: str
+    path: Path
+    absorbs: tuple[Path, ...] = ()
+
 
 def header(name: str) -> dict[str, object]:
     """Return the two fields every new file begins with (R-FMT-025)."""

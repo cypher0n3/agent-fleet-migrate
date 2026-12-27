@@ -6,22 +6,27 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .converters import decision_log, event_log, inbox, tasks, wake_log, work_log
-from .model import Job
+from . import yaml_lite
+from .converters import (alerts, backends, budget_watch, decision_log, deliverer_log, event_log, fleet_config, inbox,
+                         monitor_state, policy, saved_message, tasks, wake_log, work_log, work_log_root)
+from .model import Job, Output
 
 
 @dataclass(frozen=True)
 class Converter:
-    """One file kind: whether a path must be this kind, whether content is, and the conversion to new text."""
+    """One file kind: which paths must be this kind, how to parse one, whether content is, and the conversion."""
 
     kind: str
     claims: Callable[[Path], bool]
+    parse: Callable[[str], object]
     matches: Callable[[Path, object], bool]
-    convert: Callable[[Job], str]
+    convert: Callable[[Job], Output]
 
 
-CONVERTERS = tuple(Converter(module.KIND, module.claims, module.matches, module.convert)
-                   for module in (event_log, wake_log, inbox, work_log, decision_log, tasks))
+CONVERTERS = tuple(
+    Converter(module.KIND, module.claims, getattr(module, "parse", yaml_lite.loads), module.matches, module.convert)
+    for module in (event_log, wake_log, monitor_state, alerts, inbox, saved_message, deliverer_log, budget_watch,
+                   policy, fleet_config, backends, work_log_root, work_log, decision_log, tasks))
 
 
 def claimant(path: Path) -> Converter | None:

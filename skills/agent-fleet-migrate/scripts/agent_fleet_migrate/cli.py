@@ -66,6 +66,8 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("plan", parents=[shared], help="report every change and write nothing")
     apply = commands.add_parser("apply", parents=[shared], help="back up and convert the files")
     apply.add_argument("--force", action="store_true", help="required: confirms that the files may be rewritten")
+    apply.add_argument("--jobs-unloaded", action="store_true",
+                       help="confirms that every launchd job in a moving configuration folder is unloaded")
     apply.add_argument("--backup-dir", type=Path, metavar="DIR",
                        help="folder that gets the timestamped backup folder "
                             "(default: $XDG_STATE_HOME/agent-fleet-migrate, else ~/.local/state/agent-fleet-migrate)")
@@ -83,6 +85,8 @@ def main(argv: list[str], io: Io) -> int:
     try:
         results = files.scan(args.paths, settings)
         if args.command == "apply":
+            if not args.jobs_unloaded:
+                files.refuse_jobs(results)
             return _apply(results, args.backup_dir or _state_folder(io.env), io)
     except files.MigrateError as error:
         print(f"Error: {error}", file=io.err)
@@ -117,6 +121,7 @@ def _apply(results: list[files.Result], parent: Path, io: Io) -> int:
         except files.MigrateError as error:
             print(f"Error: {error}", file=io.err)
             status = FOUND
+    files.remove_empty(results)
     _report("apply", results, io, folder)
     return status
 
@@ -134,5 +139,6 @@ def _report(command: str, results: list[files.Result], io: Io, folder: Path | No
 
 def _file(result: files.Result) -> dict[str, object]:
     notes = {"problems": result.notes.problems, "warnings": result.notes.warnings, "changes": result.notes.changes}
-    return {"path": str(result.path), "kind": result.kind, "state": result.state,
+    moved = {"new_path": str(result.target)} if result.target != result.path else {}
+    return {"path": str(result.path), "kind": result.kind, "state": result.state, **moved,
             **{key: records(value) for key, value in notes.items() if value}}

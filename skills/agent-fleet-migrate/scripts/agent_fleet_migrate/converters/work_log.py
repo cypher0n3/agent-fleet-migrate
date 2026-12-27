@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 
 from .. import documents, names, refs, times, yaml_lite
-from ..model import Job, header
+from ..model import Job, Output, header
 
-KIND = "work-log"
+KIND = "work-log-day"
 _FOLDER = re.compile(r"\d{4}-\d{2}-[a-z0-9]+")
 _FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.yaml")
 
@@ -24,7 +24,7 @@ def matches(path: Path, data: object) -> bool:
         and isinstance(data.get("meta"), dict)
 
 
-def convert(job: Job) -> str:
+def convert(job: Job) -> Output:
     """Return the new day file."""
     data = job.source.data
     meta = data["meta"]
@@ -33,9 +33,10 @@ def convert(job: Job) -> str:
             del meta[key]
             job.notes.change("field-removed", f"meta.{key}")
     times.convert_field(meta, "created", job, "meta")
+    documents.refill(meta, {"created": meta.get("created", times.modified(job)), "updated": times.now(job), **meta})
     for entry in data["entries"]:
         _entry(entry, job)
-    return yaml_lite.dumps(documents.with_first(data, header(KIND)))
+    return Output(yaml_lite.dumps(documents.with_first(data, header(KIND))), job.source.path)
 
 
 def _entry(entry: dict, job: Job) -> None:
