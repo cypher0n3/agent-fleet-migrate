@@ -1,0 +1,9 @@
+# Tools for `just lint` and `just test`; the migration itself uses the standard library only.
+bandit>=1.8
+coverage>=7.6
+flake8>=7.0
+pylint>=4.0
+radon>=6.0
+vulture>=2.0
+xenon>=0.9
+yamllint>=1.35

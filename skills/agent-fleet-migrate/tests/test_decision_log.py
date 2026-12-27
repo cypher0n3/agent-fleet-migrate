@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Tests for the decision log converter."""
+
+from __future__ import annotations
+
+from agent_fleet_migrate.converters import decision_log
+from support import MigrateCase
+
+OLD = """meta:
+  id: harbor
+  created: '2026-05-01T12:00:00Z'
+  last_ruling: 2
+open:
+  - letter: AA
+    type: decision
+    question: Which port?
+    options:
+      - {id: A, text: North}
+      - {id: B, text: South}
+    option_history:
+      - at: '2026-05-01T13:00:00Z'
+        options: [{id: A, text: Old north}]
+    silent_default: {text: 'A, the north port', deadline: '2026-05-02T12:00:00Z'}
+    status: open
+    requester: alice
+    owner: operator
+    blocks: ['task:T-1', the launch]
+    created: '2026-05-01T12:00:00Z'
+  - {letter: D, type: question, question: Why?, status: open, created: '2026-05-01T12:00:00Z',
+     silent_default: {text: Keep waiting, deadline: '2026-05-02T12:00:00Z'}}
+  - {letter: E, type: question, question: When?, status: open, created: '2026-05-01T12:00:00Z',
+     silent_default: {text: A later time, deadline: '2026-07-02T12:00:00Z'}}
+  - {letter: F, type: question, question: Who?, status: open, created: '2026-05-01T12:00:00Z',
+     silent_default: {text: Anyone}}
+answered:
+  - letter: B
+    type: decision
+    question: Which flag?
+    status: superseded
+    created: '2026-05-01T12:00:00Z'
+    revisions:
+      - option: A
+        evidence: {quote: a, where: 'pane w1:p2', when: '2026-05-01T14:00:00Z'}
+        recorded_by: {pane: 'w1:p2', agent: alice}
+        at: '2026-05-01T14:00:01Z'
+    answer:
+      option: B
+      by: operator
+      ruling: 2
+      evidence: {quote: b, where: the hallway, when: '2026-05-01T15:00:00Z'}
+      recorded_by: {pane: 'w1:p2'}
+      at: '2026-05-01T15:00:01Z'
+    closed: {reason: Replaced, superseded_by: AA, at: '2026-05-01T16:00:00Z'}
+  - {letter: C, type: question, question: Moot?, status: withdrawn, created: '2026-05-01T12:00:00Z',
+     closed: {reason: No longer needed, at: '2026-05-01T16:00:00Z'}}
+"""
+
+
+def block(text: str) -> str:
+    """Return text with its flow mappings that span lines joined, since the YAML subset reads one-line ones."""
+    return text.replace(",\n     ", ", ")
+
+
+class DecisionLogTest(MigrateCase):
+    def test_log(self) -> None:
+        data, result = self.convert("decisions.yaml", block(OLD))
+        self.assertEqual(list(data), ["schema", "kind", "meta", "cards"])
+        cards = {card["letter"]: card for card in data["cards"]}
+        self.assertEqual(list(cards), ["B", "C", "D", "E", "F", "AA"])
+        self.assertFalse([card for card in data["cards"] if "silent_default" in card or "closed" in card])
+
+        first = cards["AA"]
+        self.assertEqual(first["status"], "interim")
+        self.assertEqual(first["interim"], {
+            "option": "A", "reason": "Old silent default, past its deadline: A, the north port"})
+        self.assertEqual(first["history"], [
+            {"status": "interim", "at": "2026-05-02T08:00:00-04:00", "migrated": True}])
+        self.assertEqual((first["requester"], first["owner"]), ("alice@harbor", "operator@harbor"))
+        self.assertEqual(first["blocks"], [{"kind": "task", "id": "T-1"}, {"kind": "other", "id": "the launch"}])
+        self.assertEqual(first["option_history"][0]["at"], "2026-05-01T09:00:00-04:00")
+        self.assertNotIn("archived_at", first)
+
+        self.assertNotIn("option", cards["D"]["interim"])
+        self.assertEqual((cards["E"]["status"], cards["E"]["note"]), ("open", "Old silent default: A later time"))
+        self.assertEqual((cards["F"]["status"], cards["F"]["note"]), ("open", "Old silent default: Anyone"))
+
+        second = cards["B"]
+        self.assertEqual(second["history"], [
+            {"status": "answered", "at": "2026-05-01T10:00:01-04:00", "by": "operator@harbor"},
+            {"status": "superseded", "at": "2026-05-01T12:00:00-04:00"}])
+        self.assertEqual((second["reason"], second["superseded_by"]), ("Replaced", "AA"))
+        self.assertEqual(second["archived_at"], "2026-06-01T08:00:00-04:00")
+        self.assertEqual(second["revisions"][0]["recorded_by"], {"name": "alice", "fleet": "harbor", "pane": "w1:p2"})
+        self.assertEqual(second["revisions"][0]["evidence"]["where"], {"kind": "pane", "ref": "w1:p2"})
+        self.assertEqual(second["answer"]["recorded_by"], {"pane": "w1:p2"})
+        self.assertEqual(second["answer"]["evidence"], {
+            "quote": "b", "where": {"kind": "other", "ref": "the hallway"}, "when": "2026-05-01T11:00:00-04:00"})
+        self.assertEqual(cards["C"]["history"], [{"status": "withdrawn", "at": "2026-05-01T12:00:00-04:00"}])
+        self.assertEqual(dict(result.notes.warnings), {
+            ("silent-default-to-interim", "card AA"): 1, ("silent-default-to-interim", "card D"): 1,
+            ("archive-time-unknown", ""): 2})
+
+    def test_places(self) -> None:
+        for text, expected in (("w1:p2", ("pane", "w1:p2")), ("alice thread", ("thread", "alice")),
+                               ("https://example.com/x", ("url", "https://example.com/x")),
+                               ("notes/day.md", ("file", "notes/day.md")), ("by phone", ("other", "by phone"))):
+            with self.subTest(text=text):
+                self.assertEqual(tuple(decision_log.place(text).values()), expected)
