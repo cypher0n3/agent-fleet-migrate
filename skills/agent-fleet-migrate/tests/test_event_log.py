@@ -108,9 +108,15 @@ WAKES = {
     "CHECKED alice backlog-review: board": event(
         "checked", ALICE, captain=ALICE, reason="routine_duties", outcome="board"),
     "CHECKED alice blocked:bob: two tasks sent": event(
-        "checked", ALICE, "about bob; two tasks sent", captain=ALICE, reason="blocked"),
+        "checked", ALICE, "two tasks sent", captain=ALICE, reason="blocked", agent="bob@harbor"),
     "MISS 2 alice stall-likely:bob: operator": event(
-        "miss", ALICE, "about bob", captain=ALICE, reason="stall_likely", count=2, rung="operator"),
+        "miss", ALICE, captain=ALICE, reason="stall_likely", agent="bob@harbor", count=2, rung="operator"),
+    "MISS 2 alice blocked:w1:p2: operator": event(
+        "miss", ALICE, "about w1:p2", captain=ALICE, reason="blocked", count=2, rung="operator"),
+    "CHECKED alice hourly-duties: minimum working agents reached": event(
+        "checked", ALICE, captain=ALICE, reason="routine_duties", outcome="min_working_reached"),
+    "REVIEW-WAKE alice blocked:bob@reef x-1": event(
+        "review_wake", ALICE, captain=ALICE, reason="blocked", agent="bob@reef", wake_id="x-1"),
     "REVIEW-WAKE alice work-pending x-1": event(
         "review_wake", ALICE, captain=ALICE, reason="work_pending", wake_id="x-1"),
     "MISS often alice backlog: notice": event("note", None, "MISS often alice backlog: notice"),
@@ -157,8 +163,9 @@ CASES = {**METERS, **ALERTS, **BUDGET, **WAKES, **AGENT_LINES}
 class EventLogTest(MigrateCase):
     def test_lines(self) -> None:
         text = yaml_lite.dumps([f"2026-05-01T12:00:00Z {line}" for line in CASES])
-        data, _ = self.convert("event_log.yaml", text)
+        data, result = self.convert("event_log.yaml", text)
         self.assertEqual(data["kind"], "agent-fleet-event-log")
+        self.assertEqual(dict(result.notes.warnings), {("event-agent-unresolved", "w1:p2"): 1})
         for (line, expected), found in zip(CASES.items(), data["events"], strict=True):
             with self.subTest(line=line):
                 self.assertEqual(found, {"at": AT, **expected})

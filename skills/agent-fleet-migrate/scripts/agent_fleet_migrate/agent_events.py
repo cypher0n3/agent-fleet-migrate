@@ -11,9 +11,11 @@ from .converters.wake_log import wake_reasons
 from .model import Job
 
 _LADDER = re.compile(r"(?:(?P<miss>MISS) (?P<count>\d+)|CHECKED|(?P<wake>REVIEW-WAKE)) (?P<captain>\S+) "
-                     r"(?P<reason>[\w-]+(?::[\w.@-]+)?)(?(wake) (?P<file>\S+)|: (?P<result>.+))")
+                     r"(?P<reason>[\w-]+(?::[\w.@:-]*[\w.@-])?)(?(wake) (?P<file>\S+)|: (?P<result>.+))")
 _RESULTS = {"rung": frozenset({"reprompt", "admiral", "operator"}),
-            "outcome": frozenset({"board", "notional", "blocked_card", "motion", "quartermaster_line"})}
+            "outcome": frozenset({"board", "notional", "blocked_card", "motion", "quartermaster_line",
+                                 "min_working_reached"})}
+_RENAMED = {"minimum working agents reached": "min_working_reached"}
 _DEGRADED = re.compile(r"(?P<word>DEGRADED|RECOVERED) (?P<component>[^:;]+): (?P<condition>[^;]+)(?:; (?P<detail>.+))?")
 _CAUSES = {"quiet-hours": "quiet_hours", "quiet hours": "quiet_hours", "quiet hours, dropped": "quiet_hours_dropped",
            "rate limit": "rate_limit", "off": "desktop_off"}
@@ -55,21 +57,31 @@ def _launch(text: str, job: Job) -> dict[str, object] | None:
 
 
 def _ladder(text: str, job: Job) -> dict[str, object] | None:
-    """Read a review wake or the outcome of its check; a result outside its closed list stays as text."""
+    """Read a review wake or the outcome of its check; a result outside its closed list stays as text.
+
+    So does the name of the agent that the reason is about when it is not an address, as for an unnamed pane.
+    """
     match = _LADDER.fullmatch(text)
     captain = names.lookup(match["captain"], job) if match else None
     if match is None or captain is None:
         return None
     reason = wake_reasons([match["reason"]])[0]
-    about = [f"about {reason['subject']}"] if "subject" in reason else []
     data: dict[str, object] = {"captain": captain, "reason": reason["code"]}
+    about = []
+    if "subject" in reason:
+        agent = names.lookup(str(reason["subject"]), job)
+        if agent:
+            data["agent"] = agent
+        else:
+            job.notes.warn("event-agent-unresolved", str(reason["subject"]))
+            about = [f"about {reason['subject']}"]
     if match["wake"]:
         return _event("review_wake", captain, {**data, "wake_id": times.convert_id(Path(match["file"]).stem, job)},
                       about)
     name, field = ("miss", "rung") if match["miss"] else ("checked", "outcome")
     if match["miss"]:
         data["count"] = int(match["count"])
-    result = names.snake(match["result"])
+    result = _RENAMED.get(match["result"]) or names.snake(match["result"])
     if result in _RESULTS[field]:
         return _event(name, captain, {**data, field: result}, about)
     return _event(name, captain, data, [*about, match["result"]])
