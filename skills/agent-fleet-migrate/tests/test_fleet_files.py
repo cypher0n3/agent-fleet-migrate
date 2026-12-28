@@ -520,13 +520,19 @@ class ConfigurationTest(MigrateCase):
             ("agent alice@harbor", "role"): ["captain"], ("agent bob@harbor", "role"): ["admiral"],
             ("agent captain@harbor", "role"): []})
         self.assertEqual(self.gaps(name, "agents: {alice: {}}\n", fleet=None), {("agent alice", "role"): []})
-        path = self.root / name
-        self.put(name, text)
+        path = self.put(name, text)
+        checked = [str(path), str(self.root / POLICY)]
+        self.assertEqual([gap["checked"] for gap in self.scan(path)[0].notes.gaps], [checked] * 3)
         fill = self.fill({}, {str(path): {"*": {"role": "builder"}, "agent bob@harbor": {"role": "admiral"}}})
         data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
         self.assertEqual(data["agents"], {
             "alice": {"role": "builder", "purpose": "Plans"}, "bob": {"role": "admiral"},
             "captain": {"role": "builder", "tui": "codex"}})
+
+    def test_an_entry_that_is_no_mapping_breaks_the_format(self) -> None:
+        for text in ("agents: {alice: codex}\n", "agents: {alice: codex, bob: {role: x}}\n"):
+            result = self.scan(self.put("agents/fleet-config.yaml", text))[0]
+            self.assertEqual(list(result.notes.problems), [("breaks-format", "$.agents.alice: not a mapping")])
 
     def test_agent_entries_name_their_tui(self) -> None:
         text = "fleet: harbor\nkinds: {sail: {command: sail}}\nagents:\n  alice:\n"
