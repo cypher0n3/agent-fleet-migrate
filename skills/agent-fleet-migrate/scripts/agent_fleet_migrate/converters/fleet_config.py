@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import documents, roles, yaml_lite
+from .. import documents, places, roles, yaml_lite
 from ..model import Job, Output, header
 
 KIND = "config"
 KINDS_FILE = "agent-kinds.yaml"
+# The roles that a fleet's policy gives, and the old and new keys that name their seats.
+_SEATS = (("captain", "captains"), ("captain", "leads"), ("admiral", "admiral"),
+          ("quartermaster", "quartermaster"), ("quartermaster", "coordinator"))
 _NAMES = ("fleet-config.yaml", "fleets.yaml")
 
 
@@ -34,11 +37,12 @@ def convert(job: Job) -> Output:
     absorbed = {file: file.read_bytes() for file in _kinds_files(path)}
     for file, content in absorbed.items():
         _merge(data, yaml_lite.loads(content.decode("utf-8-sig"))["agent_kinds"], job, file)
-    for fleet in [data, *(data.get("fleets") or {}).values()]:
+    for name, fleet in ((data.get("fleet"), data), *(data.get("fleets") or {}).items()):
         roles.rename_each(fleet.get("agents"), job)
         for entry in (fleet.get("agents") or {}).values():
             if isinstance(entry, dict):
                 documents.renamed(entry, "kind", "tui", job)
+        _roles(fleet.get("agents") or {}, name, job)
         meta = fleet.get("meta")
         if isinstance(meta, dict) and str(meta.get("pin_owner")).casefold() == "lead":
             meta["pin_owner"] = "captain"
@@ -47,10 +51,31 @@ def convert(job: Job) -> Output:
     return Output(yaml_lite.dumps(documents.with_first(data, header(KIND))), path, absorbed)
 
 
+def _roles(agents: dict, fleet: str | None, job: Job) -> None:
+    """Ask for the role of every agent in a map that names none, since the tools refuse such a map (Q-ROLES).
+
+    An agent's name never says its role. In a map that names roles, an entry without one has none.
+    """
+    if any((entry or {}).get("role") for entry in agents.values()):
+        return
+    policy = places.policies(job).get(fleet or job.settings.fleet or "", {})
+    for agent, entry in agents.items():
+        seats = [(role, seat) for role, key in _SEATS for seat in _listed(policy.get(key))]
+        role = job.value(f"agent {agent}@{fleet}" if fleet else f"agent {agent}", "role", [
+            {"value": role, "source": "policy"} for role, seat in seats if seat.get("name") == agent])
+        if role:
+            agents[agent] = documents.with_first(entry or {}, {"role": role})
+
+
+def _listed(value: object) -> list[dict]:
+    """Return the seats of a policy key, which holds one seat or a list of them."""
+    return [seat for seat in (value if isinstance(value, list) else [value]) if isinstance(seat, dict)]
+
+
 def _kinds_files(path: Path) -> list[Path]:
     """Return the removed kinds files beside a configuration, and one folder up when it is in the agents folder."""
-    places = [path.parent, *([path.parent.parent] if path.parent.name == "agents" else [])]
-    return [place / KINDS_FILE for place in places if (place / KINDS_FILE).is_file()]
+    folders = [path.parent, *([path.parent.parent] if path.parent.name == "agents" else [])]
+    return [place / KINDS_FILE for place in folders if (place / KINDS_FILE).is_file()]
 
 
 def _merge(data: dict, kinds: dict, job: Job, file: Path) -> None:

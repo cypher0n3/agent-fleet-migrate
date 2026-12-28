@@ -512,19 +512,37 @@ class ConfigurationTest(MigrateCase):
         self.assertEqual(data["fleets"]["harbor"],
                          {"meta": {"pin_owner": "captain"}, "agents": {"alice": {"role": "captain"}, "bob": None}})
 
+    def test_a_map_without_roles_asks_for_each(self) -> None:
+        self.put(POLICY, "leads: [{name: alice}]\nadmiral: {name: bob}\n")
+        text = "fleet: harbor\nagents:\n  alice: {purpose: Plans}\n  bob:\n  captain: {tui: codex, role: null}\n"
+        name = "agents/fleet-config.yaml"
+        self.assertEqual(self.gaps(name, text), {
+            ("agent alice@harbor", "role"): ["captain"], ("agent bob@harbor", "role"): ["admiral"],
+            ("agent captain@harbor", "role"): []})
+        self.assertEqual(self.gaps(name, "agents: {alice: {}}\n", fleet=None), {("agent alice", "role"): []})
+        path = self.root / name
+        self.put(name, text)
+        fill = self.fill({}, {str(path): {"*": {"role": "builder"}, "agent bob@harbor": {"role": "admiral"}}})
+        data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
+        self.assertEqual(data["agents"], {
+            "alice": {"role": "builder", "purpose": "Plans"}, "bob": {"role": "admiral"},
+            "captain": {"role": "builder", "tui": "codex"}})
+
     def test_agent_entries_name_their_tui(self) -> None:
-        text = "fleet: harbor\nkinds: {sail: {command: sail}}\nagents:\n  alice:\n    kind: codex  # for now\n"
+        text = "fleet: harbor\nkinds: {sail: {command: sail}}\nagents:\n  alice:\n"
+        text += "    kind: codex  # for now\n    role: x\n"
         path = self.put("agents/fleet-config.yaml", text)
         after = self.scan(path)[0].after.decode("utf-8")
         data = yaml_lite.loads(after)
-        self.assertEqual((data["tuis"], data["agents"]), ({"sail": {"command": "sail"}}, {"alice": {"tui": "codex"}}))
+        self.assertEqual((data["tuis"], data["agents"]), (
+            {"sail": {"command": "sail"}}, {"alice": {"tui": "codex", "role": "x"}}))
         self.assertIn("tui: codex  # for now", after)
 
     def test_a_key_under_both_names(self) -> None:
-        entry = "agents:\n  alice:\n    # old\n    kind: codex  # for now\n    # new\n    tui: {}  # kept\n"
+        entry = "agents:\n  alice:\n    # old\n    kind: codex  # now\n    # new\n    tui: {}  # kept\n    role: x\n"
         path = self.put("agents/fleet-config.yaml", entry.format("codex"))
         after = self.scan(path)[0].after.decode("utf-8")
-        self.assertTrue(after.endswith("    # old\n    # new\n    tui: codex  # kept  # for now\n"), after)
+        self.assertTrue(after.endswith("    # old\n    # new\n    tui: codex  # kept  # now\n    role: x\n"), after)
         self.assertEqual(self.problems("agents/fleet-config.yaml", entry.format("claude")),
                          [("rename-conflict", "kind: codex, tui: claude")])
 
