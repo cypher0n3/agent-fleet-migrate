@@ -158,7 +158,7 @@ def _apply(results: list[Result], settings: Settings, parent: Path, io: Io) -> i
     if not old:
         _report("apply", results, settings, io)
         return OK
-    folder = parent / f"backup-{io.now.astimezone():%Y%m%dT%H%M%S%z}"
+    folder = safety.unused(parent / f"backup-{io.now.astimezone():%Y%m%dT%H%M%S%z}")
     safety.backup(old, folder)
     safety.write_all(old, folder)
     for result in old:

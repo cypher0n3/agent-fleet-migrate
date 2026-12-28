@@ -23,6 +23,15 @@ def refuse_inside(folder: Path, paths: list[Path]) -> None:
                                "name another with --backup-dir")
 
 
+def unused(folder: Path) -> Path:
+    """Return folder, with a number from 1 up after its name when another run has already made it."""
+    number, found = 0, folder
+    while found.exists():
+        number += 1
+        found = folder.with_name(f"{folder.name}-{number}")
+    return found
+
+
 def backup(results: list[Result], folder: Path) -> None:
     """Copy every file about to change into a new folder, under its full path, with a manifest of the new files."""
     try:

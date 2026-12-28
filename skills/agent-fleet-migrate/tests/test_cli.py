@@ -173,6 +173,12 @@ files:
         report = self.run_cli("apply", "--force", *self.given, self.log)[1]
         self.assertEqual(Path(report["backup"]).parent, self.home / ".local" / "state" / "agent-fleet-migrate")
 
+    def test_two_runs_in_one_second_keep_two_backups(self) -> None:
+        first = Path(self.apply()[1]["backup"])
+        self.assertEqual(self.run_cli("restore", "--force", first)[0], 0)
+        self.assertEqual(self.apply()[1]["backup"], f"{first}-1")
+        self.assertTrue(first.is_dir())
+
     def test_backup_failure_writes_nothing(self) -> None:
         self.backups.write_text("in the way")
         status, _, error = self.apply()
@@ -223,8 +229,8 @@ files:
         self.assertIn("disk full; every file was put back", error)
         self.assertEqual({path: path.read_bytes() for path in self.fleet.rglob("*") if path.is_file()}, before)
         self.assertFalse((self.fleet / "agent-fleet").exists())
-        self.assertEqual(self.apply()[0], 1)  # the same second's backup folder is taken
         self.assertTrue(note.exists())
+        self.assertEqual(self.apply()[0], 0)  # beside the failed run's backup of the same second
 
     def test_restore_undoes_an_apply(self) -> None:
         self.put("fleet/alice/_inbox/a.md", "---\nfrom: bob\nsent: '2026-05-01T12:00:00Z'\n---\nx\n")
