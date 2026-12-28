@@ -27,13 +27,18 @@ def policies(job: Job) -> dict[str, dict]:
 def policy_files(job: Job) -> dict[str, tuple[Path, dict]]:
     """Return the path and the content of every fleet's policy, by the fleet's name."""
     found: dict[str, tuple[Path, dict]] = {}
-    home = job.settings.config_home
-    for root in _ROOTS if home else ():
-        for path in sorted(home.joinpath(*root).glob("*/policy.yaml")):
+    for folder in policy_folders(job):
+        for path in sorted(folder.glob("*/policy.yaml")):
             data = _load(path)
             if path.parent.name not in found and data is not None:
                 found[path.parent.name] = (path, data)
     return {**found, **job.settings.evidence.policies}
+
+
+def policy_folders(job: Job) -> list[Path]:
+    """Return the host's folders that hold a folder for each fleet's policy, the new one first."""
+    home = job.settings.config_home
+    return [home.joinpath(*root) for root in _ROOTS] if home else []
 
 
 def _load(path: Path) -> dict | None:

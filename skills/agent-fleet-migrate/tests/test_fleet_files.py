@@ -521,17 +521,29 @@ class ConfigurationTest(MigrateCase):
             ("agent captain@harbor", "role"): []})
         self.assertEqual(self.gaps(name, "agents: {alice: {}}\n", fleet=None), {("agent alice", "role"): []})
         path = self.put(name, text)
-        checked = [str(path), str(self.root / POLICY)]
-        self.assertEqual([gap["checked"] for gap in self.scan(path)[0].notes.gaps], [checked] * 3)
+        policy = str(self.root / POLICY)
+        gaps = self.scan(path)[0].notes.gaps
+        self.assertEqual([gap["checked"] for gap in gaps], [[str(path), policy]] * 3)
+        self.assertEqual([gap["candidates"] for gap in gaps], [
+            [{"value": "captain", "source": policy}], [{"value": "admiral", "source": policy}], []])
         fill = self.fill({}, {str(path): {"*": {"role": "builder"}, "agent bob@harbor": {"role": "admiral"}}})
         data = yaml_lite.loads(self.scan(path, fill=fill)[0].after.decode("utf-8"))
         self.assertEqual(data["agents"], {
             "alice": {"role": "builder", "purpose": "Plans"}, "bob": {"role": "admiral"},
             "captain": {"role": "builder", "tui": "codex"}})
 
+    def test_a_role_gap_without_a_policy_names_the_folders_searched(self) -> None:
+        path = self.put("agents/fleet-config.yaml", "agents: {alice: {}}\n")
+        folders = [str(self.root / "config" / name) for name in ("agent-fleet/fleets", "fleet-monitor")]
+        for settings, searched in (({}, folders), ({"config_home": None}, [])):
+            gap = self.scan(path, fleet=None, **settings)[0].notes.gaps[0]
+            self.assertEqual((gap["checked"], gap["candidates"]), ([str(path), *searched], []))
+
     def test_an_entry_that_is_no_mapping_breaks_the_format(self) -> None:
-        for text in ("agents: {alice: codex}\n", "agents: {alice: codex, bob: {role: x}}\n"):
+        for text in ("agents: {alice: codex}\n", "agents: {alice: codex, bob: {}}\n",
+                     "agents: {alice: codex, bob: {role: x}}\n"):
             result = self.scan(self.put("agents/fleet-config.yaml", text))[0]
+            self.assertEqual(result.notes.gaps, [])
             self.assertEqual(list(result.notes.problems), [("breaks-format", "$.agents.alice: not a mapping")])
 
     def test_agent_entries_name_their_tui(self) -> None:
