@@ -108,6 +108,21 @@ class DecisionLogTest(MigrateCase):
         self.assertEqual(cards["AA"]["history"], [OPENED, {"status": "interim", "at": due, "actor": bob}])
         self.assertEqual(cards["D"]["interim"]["option"], "A")
 
+    def test_applied_default_with_an_unknown_actor_is_a_gap(self) -> None:
+        self.put("decisions.yaml", block(OLD))
+        path, at = self.root / "decisions.yaml", "2026-05-03T08:00:00-04:00"
+        given = {"*": GIVEN, "card F": {"interim.at": at, "interim.option": "A"}}
+        result = self.scan(path, fill=self.fill(AGENTS, {str(path): given}))[0]
+        found = [(gap["record"], gap["field"]) for gap in result.notes.gaps]
+        self.assertEqual(found, [("card F", "interim.applied_by")])
+        given["card F"]["interim.applied_by"] = "bob"
+        result = self.scan(path, fill=self.fill(AGENTS, {str(path): given}))[0]
+        card = next(card for card in yaml_lite.loads(result.after.decode("utf-8"))["cards"] if card["letter"] == "F")
+        bob = {**ALICE, "name": "bob"}
+        self.assertEqual((card["status"], card["interim"]), ("interim", {
+            "option": "A", "reason": "Old silent default: Anyone", "applied_by": bob, "at": at}))
+        self.assertEqual(card["history"][-1], {"status": "interim", "at": at, "actor": bob})
+
     def test_answered_card(self) -> None:
         card = self.convert("decisions.yaml", block(OLD), given=GIVEN)[0]["cards"][0]
         answered = card["history"][1]

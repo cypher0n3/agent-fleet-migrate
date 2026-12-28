@@ -155,22 +155,24 @@ def _about(card: dict, job: Job, near: str = "") -> list[evidence.Statement]:
 
 
 def _default(card: dict, job: Job, where: str) -> list[dict]:
-    """Move a silent default to the context; the card is interim only when the fill file says who acted on it."""
+    """Move a silent default to the context, or make the card interim when the fill file says it was applied (Q-P15).
+
+    The old form records only the default and its deadline, not whether anyone applied it.
+    """
     default = card.pop("silent_default", None)
     if default is None:
         return []
     deadline = times.parse(default.get("deadline"))
-    passed = card["status"] == "open" and deadline is not None and deadline <= job.settings.now
-    applied = job.settings.fill.value(job.source.path, where, "interim.applied_by") if passed else None
-    if passed and applied is None:
+    applied = _applied(card, job, where) if deadline is None or deadline <= job.settings.now else None
+    if card["status"] == "open" and deadline and deadline <= job.settings.now and applied is None:
         job.notes.warn("silent-default-passed", where)
     if applied is None:
         card["context"] = "\n".join([*filter(None, [card.get("context")]), f"Old silent default: {default['text']}"])
         job.notes.change("silent-default-to-context")
         return []
     by = names.identity(applied, job, f"{where}.interim")
-    at = times.missing(job, where, "interim.at", [
-        {"value": times.written(deadline, job), "source": "silent default deadline"}])
+    at = times.missing(job, where, "interim.at", evidence.given(
+        deadline and times.written(deadline, job), "silent default deadline"))
     match = _OPTION.fullmatch(default["text"].strip())
     known = {option["id"] for option in card.get("options", [])}
     option = match[1] if match and match[1] in known else job.value(where, "interim.option", [
@@ -179,6 +181,15 @@ def _default(card: dict, job: Job, where: str) -> list[dict]:
     card["interim"] = {"option": option, "reason": f"Old silent default: {default['text']}", "applied_by": by,
                        "at": at}
     return [{"status": "interim", "at": at, "by": applied}]
+
+
+def _applied(card: dict, job: Job, where: str) -> str | None:
+    """Return who applied an open card's default; a fill file that gives its other values only leaves that a gap."""
+    given = [job.settings.fill.value(job.source.path, where, f"interim.{name}")
+             for name in ("applied_by", "at", "option")] if card["status"] == "open" else []
+    if not any(given):
+        return None
+    return job.value(where, "interim.applied_by", evidence.who(_about(card, job)))
 
 
 def _resolution(card: dict, job: Job, where: str) -> list[dict]:
