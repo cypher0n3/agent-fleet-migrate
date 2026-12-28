@@ -38,7 +38,7 @@ class Evidence:
     statements: list[Statement] = field(default_factory=list)
     agents: dict[str, dict[str, object]] = field(default_factory=dict)
     watched: list[dict[str, str]] = field(default_factory=list)  # the hang watch's names, as candidates
-    policies: dict[str, dict] = field(default_factory=dict)  # by fleet, which names the policy's folder
+    policies: dict[str, tuple[Path, dict]] = field(default_factory=dict)  # by fleet, the name of the policy's folder
     note_levels: dict[str, str] = field(default_factory=dict)  # of each agent note, by its card's key
     notional_seats: dict[str, bool] = field(default_factory=dict)  # as notional_seats() returns them
     wake_lifetime: int = 3600  # seconds; the old default, unless a policy sets another
@@ -55,14 +55,14 @@ class Evidence:
             self._events(path, data)
         else:
             if kind == "policy":
-                self._policy(path.parent.name, data)
+                self._policy(path, data)
             readers = {"config": self._agents, "hang-watch": self._watch,
                        "decision-log": self._notes, "todo": self._tasks}
             if kind in readers:
                 readers[kind](data)
 
-    def _policy(self, fleet: str, data: dict) -> None:
-        self.policies[fleet] = data
+    def _policy(self, path: Path, data: dict) -> None:
+        self.policies[path.parent.name] = (path, data)
         self.wake_lifetime = (data.get("prompting") or {}).get("wake_file_ttl_seconds", self.wake_lifetime)
 
     def _watch(self, data: dict) -> None:

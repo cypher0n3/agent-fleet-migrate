@@ -54,17 +54,19 @@ def convert(job: Job) -> Output:
 def _roles(agents: dict, fleet: str | None, job: Job) -> None:
     """Ask for the role of every agent in a map that names none, since the tools refuse such a map (Q-ROLES).
 
-    An agent's name never says its role. In a map that names roles, an entry without one has none.
+    An agent's name never says its role. In a map that names roles, an entry without one has none. An entry that is
+    not a mapping is left for the format check to refuse.
     """
-    if any((entry or {}).get("role") for entry in agents.values()):
+    entries = {agent: entry or {} for agent, entry in agents.items() if entry is None or isinstance(entry, dict)}
+    if any(entry.get("role") for entry in entries.values()):
         return
-    policy = places.policies(job).get(fleet or job.settings.fleet or "", {})
-    for agent, entry in agents.items():
+    path, policy = places.policy_files(job).get(fleet or job.settings.fleet or "", ("policy files", {}))
+    for agent, entry in entries.items():
         seats = [(role, seat) for role, key in _SEATS for seat in _listed(policy.get(key))]
         role = job.value(f"agent {agent}@{fleet}" if fleet else f"agent {agent}", "role", [
-            {"value": role, "source": "policy"} for role, seat in seats if seat.get("name") == agent])
+            {"value": role, "source": str(path)} for role, seat in seats if seat.get("name") == agent], (str(path),))
         if role:
-            agents[agent] = documents.with_first(entry or {}, {"role": role})
+            agents[agent] = documents.with_first(entry, {"role": role})
 
 
 def _listed(value: object) -> list[dict]:
