@@ -1,0 +1,868 @@
+# The current formats that this skill writes and checks, taken from the agent-fleet file format specifications.
+# A kind or a rule is a mapping by default: required and optional give each field's rule, when gives the fields that
+# another field's value requires, removed lists old fields, and values gives the rule of every value of a map.
+# A rule name ending in ? also allows null. A field that no rule names is allowed, since it keeps its old meaning.
+kinds:
+  config:
+    required:
+      schema: count
+      kind: filled
+    optional:
+      agents: agent_entries?
+      fleets: config_fleets
+    removed:
+      - kinds
+  policy:
+    optional:
+      prompting: policy_prompting
+      gates: policy_gates
+    removed:
+      - quartermaster_captain
+  monitor-state:
+    required:
+      meta: meta
+      heartbeat: heartbeat
+      daemon: daemon
+      seats: seats
+      captains: map
+      checks: map
+      wakes: map
+      episodes: map
+      degraded: map
+      notifications: notifications
+      readings: pool_readings
+      notional: notional_pools
+      notes: notes
+      send_exceptions: send_exceptions
+      grants: grants
+  wake-log:
+    required:
+      entries: wake_entries
+  event-log:
+    required:
+      events: events
+  message:
+    required:
+      message_kind: message_kind
+      id: filled
+      from: address
+      to: address
+      sent: time
+    optional:
+      subject: filled
+      expires: time
+      reasons: wake_reasons
+      state: inbox_state
+      key: filled
+      class: code
+      closed_at: time?
+    when:
+      message_kind:
+        wake:
+          - expires
+          - reasons
+          - state
+        alert:
+          - key
+          - class
+          - state
+      state:
+        closed:
+          - closed_at
+    removed:
+      - opened_at
+      - text
+  backend-registry:
+    required:
+      backends: backends
+  budget-watch:
+    required:
+      pools: budget_pools
+  budget-records:
+    required:
+      records: budget_records
+  backend-seats:
+    required:
+      seats: backend_seats
+  temp-agents:
+    required:
+      agents: temp_agents
+  hang-watch:
+    required:
+      captains: hang_captains
+  todo:
+    required:
+      meta: meta
+      todos: tasks
+  decision-log:
+    required:
+      meta: log_meta
+      cards: cards
+    removed:
+      - open
+      - answered
+  work-log-root:
+    required:
+      meta: meta
+      timezone: filled
+  work-log-day:
+    required:
+      meta: day_meta
+      entries: work_entries
+  saved-message:
+    required:
+      id: filled
+      state: message_state
+      target: address
+      pane: filled
+      from: address
+      text: text
+      digest: filled
+      created_at: time
+      expires_at: time
+      claimed_at: time?
+      sent_at: time?
+      attempts: count
+      last_refusal: refusal?
+      reported_at: time?
+      tier: count
+    when:
+      state:
+        dead_unsent:
+          - dead_reason
+        dead_possibly_delivered:
+          - dead_reason
+      dead_reason:
+        failed:
+          - refusal_reason
+  deliverer-log:
+    required:
+      records: deliverer_records
+  pace:
+    required:
+      generated_at: time
+  fleet-rename:
+    required:
+      old: filled
+      new: filled
+      started_at: time
+rules:
+  text:
+    type: string
+  filled:
+    type: string
+    pattern: '.*\S.*'
+  code:
+    type: string
+    pattern: '[a-z][a-z0-9_]*'
+  time:
+    type: string
+    pattern: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}'
+  date:
+    type: string
+    pattern: '\d{4}-\d{2}-\d{2}'
+  address:
+    type: string
+    pattern: '[A-Za-z0-9][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9_.-]*'
+  letter:
+    type: string
+    pattern: '[A-Z]+'
+  count:
+    type: integer
+    minimum: 0
+  number:
+    type: number
+  flag:
+    type: boolean
+  map: {}
+  meta:
+    required:
+      created: time
+      updated: time
+  identity:
+    required:
+      name: filled
+      fleet: filled
+      type: filled
+    optional:
+      tui: filled
+    removed:
+      - kind
+      - migrated
+  card_refs:
+    type: list
+    items: card_ref
+  card_ref:
+    required:
+      type: card_ref_type
+      id: filled
+    removed:
+      - kind
+  card_ref_type:
+    type: string
+    one_of:
+      - card
+      - issue
+      - pull_request
+      - task
+      - url
+  config_fleets:
+    values: config_fleet?
+  config_fleet:
+    optional:
+      agents: agent_entries?
+  agent_entries:
+    values: agent_entry?
+  agent_entry:
+    optional:
+      tui: filled
+    removed:
+      - kind
+  refs:
+    type: list
+    items: ref
+  ref:
+    required:
+      type: filled
+      id: filled
+    removed:
+      - kind
+  policy_prompting:
+    removed:
+      - backlog_review_seconds
+      - review_seconds
+  policy_gates:
+    removed:
+      - running_review_max_agents
+  heartbeat:
+    required:
+      at: time
+      next_tick_due: time
+  daemon:
+    required:
+      state: code
+      backoff_seconds: count
+      since: time
+  seats:
+    values: seat
+  seat:
+    required:
+      state: code
+    optional:
+      since: time
+      tui: filled
+      anchor: anchor
+    removed:
+      - kind
+  anchor:
+    optional:
+      tui: filled
+    removed:
+      - kind
+  grants:
+    values: grant
+  grant:
+    required:
+      status: grant_status
+      started_at: time?
+      baseline: number?
+    when:
+      status:
+        started:
+          - started_at
+          - baseline
+  grant_status:
+    type: string
+    one_of:
+      - granted
+      - started
+      - expired
+      - revoked
+  notifications:
+    values: notification
+  notification:
+    required:
+      state: notification_state
+      at: time
+      detail: text?
+  notification_state:
+    type: string
+    one_of:
+      - sent
+      - failed
+      - held_quiet_hours
+      - held_rate_limit
+      - dropped
+  pool_readings:
+    values: readings
+  readings:
+    required:
+      latest: reading?
+      latest_ok: reading?
+      latest_live: reading?
+      latest_settled: reading?
+      last_no_drift: reading?
+      day_start: reading?
+      recent: reading_list
+  reading_list:
+    type: list
+    items: reading
+  reading:
+    required:
+      read_at: time
+      result: reading_result
+      dry_run: flag
+    optional:
+      type: reading_type
+      used: number
+      start: time
+      resets: time
+      drift: budget_drift
+      early_reset: flag
+      free_resets: count
+      applicable: flag
+      free_expires: time
+      error: filled
+    when:
+      result:
+        ok:
+          - type
+          - used
+          - start
+          - resets
+          - drift
+          - early_reset
+        unreadable:
+          - error
+  reading_type:
+    type: string
+    one_of:
+      - used_percent
+      - used_amount
+      - balance_amount
+  reading_result:
+    type: string
+    one_of:
+      - ok
+      - unreadable
+  notional_pools:
+    values: notional_pool
+  notional_pool:
+    required:
+      seats: notional_seats
+      burn_check: burn_check?
+      burn: map
+  notional_seats:
+    values: notional_seat
+  notional_seat:
+    required:
+      tui: filled
+      model: filled
+      effort: filled
+      started_at: time
+      used: number
+      resets: time
+  burn_check:
+    required:
+      started_at: time
+      used: number
+      resets: time
+  notes:
+    required:
+      last_shown: note_times
+      held: held_notes
+      recent: recent_notes
+  note_times:
+    values: time
+  held_notes:
+    type: list
+    items: held_note
+  held_note:
+    required:
+      key: filled
+      at: time
+      cause: hold_cause
+  hold_cause:
+    type: string
+    one_of:
+      - rate_limit
+      - quiet_hours
+  recent_notes:
+    type: list
+    items: recent_note
+  recent_note:
+    required:
+      at: time
+      level: note_level
+      result: note_result
+  note_level:
+    type: string
+    one_of:
+      - urgent
+      - fyi
+  note_result:
+    type: string
+    one_of:
+      - sent
+      - failed
+      - skipped
+  send_exceptions:
+    values: send_exception
+  send_exception:
+    required:
+      target: filled
+      wrapper_error: filled
+      result: send_result
+      at: time
+  send_result:
+    type: string
+    one_of:
+      - delivered
+      - not-delivered
+      - unknown
+  wake_entries:
+    type: list
+    items: wake_entry
+  wake_entry:
+    required:
+      at: time
+      decision: wake_decision
+      result: code
+    optional:
+      captain: address
+      reason: coded
+      remedy: coded
+      reasons: coded_list
+      warnings: coded_list
+      alarm: coded
+    removed:
+      - skip_reason
+      - lead
+      - time
+  wake_decision:
+    type: string
+    one_of:
+      - wake
+      - skip
+      - error
+  coded_list:
+    type: list
+    items: coded
+  coded:
+    required:
+      code: code
+  wake_reasons:
+    type: list
+    items: wake_reason
+  wake_reason:
+    required:
+      code: wake_reason_code
+  wake_reason_code:
+    type: string
+    one_of:
+      - stall_likely
+      - blocked
+      - work_pending
+      - routine_duties
+  events:
+    type: list
+    items: event
+  event:
+    required:
+      at: time
+      event: code
+    optional:
+      actor: address
+      data: map
+      detail: text
+  message_kind:
+    type: string
+    one_of:
+      - message
+      - wake
+      - alert
+  inbox_state:
+    type: string
+    one_of:
+      - unread
+      - read
+      - expired
+      - superseded
+      - open
+      - closed
+  backends:
+    type: list
+    items: backend
+  backend:
+    required:
+      name: filled
+      status: backend_status
+      set_by: address
+      set_at: time
+    optional:
+      away_until: time
+      suspect_since: time
+      last_check_at: time
+      consecutive_failures: count
+      load: backend_load
+    removed:
+      - kinds
+    when:
+      status:
+        reserved:
+          - reserved_for
+        away:
+          - away_until
+        suspect:
+          - suspect_since
+          - last_check_at
+          - consecutive_failures
+  backend_load:
+    required:
+      type: filled
+    removed:
+      - kind
+  backend_status:
+    type: string
+    one_of:
+      - available
+      - reserved
+      - away
+      - suspect
+  budget_pools:
+    values: budget_pool
+  budget_pool:
+    required:
+      last_window: budget_shortfall?
+    optional:
+      last_sample: budget_sample
+      book: budget_book
+      amount_markers: budget_markers
+  budget_shortfall:
+    required:
+      at: time
+      used: number
+      target: number
+      short: number
+  budget_sample:
+    required:
+      used: number
+      read_at: time
+      window: budget_window
+  budget_window:
+    required:
+      start: time
+      resets: time
+      read_at: time
+      drift: budget_drift
+      early_reset: flag
+  budget_drift:
+    type: string
+    one_of:
+      - none
+      - moved
+      - mismatch
+  budget_book:
+    values: budget_alert
+  budget_alert:
+    required:
+      day: date
+      type: filled
+      pool: filled
+      window: budget_window
+      recipients: budget_recipients
+      state: code
+    removed:
+      - kind
+  budget_recipients:
+    type: list
+    items: budget_recipient
+  budget_recipient:
+    required:
+      recipient: address
+  budget_markers:
+    type: list
+    items: budget_marker
+  budget_marker:
+    required:
+      type: filled
+      window: budget_window
+      day: date
+    removed:
+      - kind
+  budget_records:
+    type: list
+    items: budget_record
+  budget_record:
+    required:
+      id: filled
+      pool: filled
+      type: budget_type
+      scope: map
+      source: map
+      set_by: budget_setter
+      set_at: time
+    optional:
+      value: number
+      until: time
+      day: date
+      supersedes: filled
+    removed:
+      - kind
+  budget_type:
+    type: string
+    one_of:
+      - target
+      - day_target
+      - cap
+      - ceiling
+      - grant
+      - hold
+      - cost_hint
+      - warn
+  budget_setter:
+    required:
+      address: address
+      role: filled
+      pane: filled?
+    removed:
+      - name
+  backend_seats:
+    type: list
+    items: backend_seat
+  backend_seat:
+    required:
+      fleet: filled
+      agent: filled
+      backend: filled
+      started_at: time
+  temp_agents:
+    type: list
+    items: temp_agent
+  temp_agent:
+    required:
+      fleet: filled
+      agent: filled
+      pane: filled
+      started_at: time
+  hang_captains:
+    values: hang_seats
+  hang_seats:
+    type: list
+    items: map
+  tasks:
+    type: list
+    items: task
+  task:
+    required:
+      title: filled
+      status: task_status
+      status_history: task_history
+    optional:
+      id: filled
+      assignee: identity?
+      claim: claim
+      created: time
+      recorded_at: time
+      due: date
+      refs: refs
+      subtasks: tasks
+    when:
+      status:
+        blocked:
+          - blocked_reason
+        cancelled:
+          - reason
+        superseded:
+          - superseded_by
+        duplicate:
+          - duplicate_of
+    removed:
+      - completed
+      - claimed_by
+  task_status:
+    type: string
+    pattern: '[a-z][a-z_]*'
+  task_history:
+    type: list
+    items: task_change
+  task_change:
+    required:
+      status: task_status
+      at: time
+      actor: identity
+    optional:
+      recorded_at: time
+    removed:
+      - by
+  claim:
+    required:
+      by: identity
+      at: time
+  log_meta:
+    required:
+      created: time
+      updated: time
+      last_ruling: count
+  cards:
+    type: list
+    items: card
+  card:
+    required:
+      letter: letter
+      type: card_type
+      question: filled
+      blocking: flag
+      status: card_status
+      created: time
+      history: card_history
+      archived_at: time?
+      followed_up_at: time?
+    optional:
+      requester: address
+      owner: address
+      blocks: card_refs
+      recorded_at: time
+      revisit_at: time
+      interim: interim
+      answer: answer
+      closed: closed
+      supersedes: letters
+    when:
+      status:
+        interim:
+          - interim
+        deferred:
+          - revisit_at
+        answered:
+          - answer
+        withdrawn:
+          - closed
+        superseded:
+          - closed
+        duplicate:
+          - closed
+    removed:
+      - kind
+      - silent_default
+      - revisions
+      - superseded_by
+  letters:
+    type: list
+    items: letter
+  card_type:
+    type: string
+    one_of:
+      - decision
+      - question
+      - note
+  card_status:
+    type: string
+    one_of:
+      - open
+      - interim
+      - deferred
+      - answered
+      - withdrawn
+      - superseded
+      - duplicate
+  card_history:
+    type: list
+    items: card_change
+  card_change:
+    required:
+      status: card_status
+      at: time
+      actor: identity
+    removed:
+      - by
+  interim:
+    required:
+      option: filled
+      reason: filled
+      applied_by: identity
+      at: time
+  answer:
+    required:
+      by: address
+      at: time
+      evidence: evidence
+      recorded_by: recorder
+  evidence:
+    required:
+      where: evidence_place
+    optional:
+      when: time
+  evidence_place:
+    required:
+      type: filled
+      ref: filled
+    removed:
+      - kind
+  recorder:
+    required:
+      agent: address
+      pane: filled?
+  closed:
+    required:
+      note: filled
+      at: time
+    optional:
+      superseded_by: letter
+      duplicate_of: letter
+  day_meta:
+    required:
+      created: time
+      updated: time
+      last_entry: count
+    removed:
+      - id
+      - timezone
+  work_entries:
+    type: list
+    items: work_entry
+  work_entry:
+    required:
+      id: count
+      type: filled
+      title: filled
+      created: time
+    optional:
+      agent: address
+      recorded_at: time
+      refs: refs
+      appends: work_appends
+    removed:
+      - kind
+  work_appends:
+    type: list
+    items: work_append
+  work_append:
+    required:
+      at: time
+      by: address
+      text: filled
+    removed:
+      - kind
+  message_state:
+    type: string
+    one_of:
+      - waiting
+      - claimed
+      - sent
+      - dropped
+      - dead_unsent
+      - dead_possibly_delivered
+  refusal:
+    required:
+      at: time
+      status: filled?
+      reason: filled
+  deliverer_records:
+    type: list
+    items: deliverer_record
+  deliverer_record:
+    required:
+      at: time
+      pane: filled
+      event: code
