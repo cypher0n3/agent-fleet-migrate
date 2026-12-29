@@ -13,7 +13,7 @@ It needs Python 3.11 or newer and nothing else.
 ## Development
 
 Run `just setup` once, then `just ci` before each push.
-Each old format has one module in `skills/agent-fleet-migrate/scripts/agent_fleet_migrate/converters/`, listed in `registry.py`.
+Each old format has one module in `skills/agent-fleet-migrate/scripts/agent_fleet_migrate/converters/`, listed in `agent_fleet_migrate/registry.py`.
 
 ## License
 
